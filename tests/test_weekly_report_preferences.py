@@ -1,0 +1,54 @@
+from weekly_report_processor import _apply_report_preferences, _canonical_title, _normalize_body_hierarchy
+from pptx import Presentation
+from pptx.util import Inches
+
+
+def project(title, reporter="", source=True):
+    return {"title": title, "key": _canonical_title(title), "reporter": reporter,
+            "slides": [1] if source else []}
+
+
+def test_preferences_filter_group_and_align():
+    deck = [project("数据大脑"), project("咖啡指数", "郑乐园"), project("其他项目"),
+            project("墨巡MiciusOps智能运维平台"), project("AI大脑"),
+            project("墨巡AIops", "郑乐园"), project("金智维K-Loghub日志平台")]
+    guangxi = {**project("广西团队"), "meeting_only": "guangxi"}
+    actual, meeting = _apply_report_preferences(deck, [guangxi] + list(reversed(deck)))
+    assert [p["title"] for p in actual] == ["咖啡指数", "墨巡AIops", "其他项目", "AI大脑", "金智维K-Loghub日志平台"]
+    assert [p["key"] for p in meeting[:-1]] == [p["key"] for p in actual]
+    assert meeting[-1] is guangxi
+    assert actual[-1]["reporter"] == "李礼辛"
+
+
+def test_old_projects_remain_without_new_sources():
+    old = project("数据大脑")
+    new = project("AI大脑", source=False)
+    deck, _ = _apply_report_preferences([old, new], [])
+    assert old in deck
+
+
+def test_bold_heading_has_no_inherited_indent():
+    slide = Presentation().slides.add_slide(Presentation().slide_layouts[6])
+    paragraph = slide.shapes.add_textbox(0, 0, Inches(5), Inches(1)).text_frame.paragraphs[0]
+    paragraph.text = "采购、报价与订单管理"
+    paragraph.runs[0].font.bold = True
+    paragraph._p.get_or_add_pPr().set("marL", "304800")
+    item = {"text": paragraph.text, "xml": paragraph._p}
+    result = _normalize_body_hierarchy([item])[0]["xml"].get_or_add_pPr()
+    assert result.get("marL") == "0"
+    assert result.get("indent") == "0"
+
+
+def test_reporter_defaults_apply_to_both_outputs():
+    for title, expected in [("前端周报", "林宇萍"), ("K-Loghub日志", "李礼辛")]:
+        for source in ([], [{"reporter": "待补充"}], [{"reporter": ""}]):
+            item = {**project(title, "旧模板姓名"), "slides": source}
+            deck, meeting = _apply_report_preferences([dict(item)], [dict(item)])
+            assert deck[0]["reporter"] == meeting[0]["reporter"] == expected
+
+
+def test_explicit_source_reporter_takes_priority():
+    for title in ("前端周报", "K-Loghub日志"):
+        item = {**project(title), "slides": [{"reporter": "本周汇报人"}]}
+        deck, meeting = _apply_report_preferences([dict(item)], [dict(item)])
+        assert deck[0]["reporter"] == meeting[0]["reporter"] == "本周汇报人"

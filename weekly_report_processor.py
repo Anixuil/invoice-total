@@ -1224,6 +1224,47 @@ def _project_result(project: dict[str, Any], slides: list[dict[str, Any]], issue
     }
 
 
+def _apply_report_preferences(deck, meeting):
+    """统一两个输出的项目取舍、姓名和顺序。"""
+    available = {_normalize_title(p["title"]) for p in deck + meeting if p.get("slides")}
+    excluded = set()
+    if _normalize_title("AI大脑") in available:
+        excluded.add(_normalize_title("数据大脑"))
+    if _normalize_title("墨巡AIops") in available:
+        excluded.update(_normalize_title(t) for t in ("墨巡智能运维平台", "墨巡MiciusOps智能运维平台"))
+    deck = [p for p in deck if _normalize_title(p["title"]) not in excluded]
+    meeting = [p for p in meeting if _normalize_title(p["title"]) not in excluded]
+    for project in deck + meeting:
+        title = _normalize_title(project["title"])
+        default_reporter = ""
+        if project["key"] == _canonical_title("金智维K-Loghub日志平台") or "kloghub" in title:
+            default_reporter = "李礼辛"
+        elif title == _normalize_title("前端周报"):
+            default_reporter = "林宇萍"
+        if default_reporter:
+            # 默认值替代模板姓名和占位符；源周报明确填写的姓名仍优先。
+            source_reporters = list(dict.fromkeys(
+                _text(slide.get("reporter")) for slide in project.get("slides", [])
+                if isinstance(slide, dict) and _text(slide.get("reporter")) not in {"", "待补充"}
+            ))
+            project["reporter"] = "、".join(source_reporters) or default_reporter
+    anchor = next((p for p in deck if "咖啡指数" in p["title"]), None)
+    if anchor is not None:
+        grouped = [p for p in deck if p is anchor or project_reporter(p) == "郑乐园"]
+        rest = [p for p in deck if all(p is not g for g in grouped)]
+        position = sum(all(p is not g for g in grouped) for p in deck[:deck.index(anchor)])
+        deck = rest[:position] + [anchor] + [p for p in grouped if p is not anchor] + rest[position:]
+    rank = {p["key"]: i for i, p in enumerate(deck)}
+    meeting_keys = {p["key"] for p in meeting}
+    meeting.extend({**p} for p in deck if p["key"] not in meeting_keys)
+    meeting.sort(key=lambda p: (p.get("meeting_only") == "guangxi", rank.get(p["key"], len(rank))))
+    return deck, meeting
+
+
+def project_reporter(project):
+    return re.sub(r"\s+", "", project.get("reporter", ""))
+
+
 def process_weekly_report(
     presentation_sources: list[tuple[Path, str]],
     source_manifest: list[dict[str, Any]],
@@ -1359,16 +1400,7 @@ def process_weekly_report(
                 and project["reporter"] in {"", "待补充"}):
             project["reporter"] = "周佳宇"
 
-    # 按汇报人首次出现的顺序归组，组内保留原项目顺序；缺失姓名各自独立。
-    reporter_groups: dict[tuple[str, str], list[dict[str, Any]]] = {}
-    for project_index, project in enumerate(meeting_results):
-        reporter_key = re.sub(r"\s+", "", project["reporter"])
-        group_key = (("reporter", reporter_key) if reporter_key and reporter_key != "待补充"
-                     else ("project", str(project_index)))
-        reporter_groups.setdefault(group_key, []).append(project)
-    meeting_results = [project for group in reporter_groups.values() for project in group]
-    # 广西团队固定放在周例会最后，其他项目保留汇报人归组后的相对顺序。
-    meeting_results.sort(key=lambda project: project.get("meeting_only") == "guangxi")
+    deck_results, meeting_results = _apply_report_preferences(deck_results, meeting_results)
     for project in deck_results + meeting_results:
         if len(project["source_files"]) > 1:
             all_issues.append({"severity": "warning", "code": "multiple_sources", "label": "多个源文件合并", "file": "、".join(project["source_files"]), "slide": 0, "location": project["title"], "project": project["title"], "detail": "同一项目来自多个周报文件，系统按源文件和页码顺序合并。", "suggestion": "确认这些文件是否是同一项目的不同内容页。"})
@@ -1712,6 +1744,26 @@ def _set_shape_text_color(shape, color: RGBColor) -> None:
     for paragraph in shape.text_frame.paragraphs:
         for run in paragraph.runs:
             run.font.color.rgb = color
+
+
+def _is_no_issue_text(value: str) -> bool:
+    return _clean_line(value).rstrip("。．.").strip() == "无"
+
+
+def _normalize_no_issue_color(slide) -> None:
+    """问题正文为“无”时覆盖源文件红色，不改变栏目标题颜色。"""
+    entries = _flatten_shapes(slide.shapes)
+    for entry in entries:
+        if _entry_role(entry) != "body" or not _section_is_issue(_body_section_key(entries, entry)):
+            continue
+        shape = entry["shape"]
+        if not getattr(shape, "has_text_frame", False):
+            continue
+        for paragraph in shape.text_frame.paragraphs:
+            if _is_no_issue_text(paragraph.text):
+                paragraph.font.color.rgb = RGBColor(0, 0, 0)
+                for run in paragraph.runs:
+                    run.font.color.rgb = RGBColor(0, 0, 0)
 
 
 def _set_issue_label_border(shape) -> None:
@@ -2058,7 +2110,8 @@ def _normalize_body_hierarchy(paragraphs: list[dict[str, Any]]) -> list[dict[str
                 tabs.append(tab)
             properties.insert_element_before(tabs, "a:defRPr", "a:extLst")
         elif _flow_is_heading(item):
-            properties.set("marL", str(Pt(24) * level))
+            properties.set("lvl", "0")
+            properties.set("marL", "0")
             properties.set("indent", "0")
     return items
 
@@ -2389,83 +2442,48 @@ def _flow_issue_width_candidates(
 
 
 def _standard_flow_page(sections: dict[str, list[Any]], geometry: dict[str, int]) -> list[dict[str, Any]] | None:
-    """Keep progress and plans on the left; reserve the right column for issues."""
-    keys = set(sections)
-    if keys not in ({"current", "next", "issues"}, {"current", "issues"}, {"next", "issues"}):
+    """问题仅可跨进度和计划两行放右侧，否则每个栏目独占整行。"""
+    if set(sections) not in ({"current", "next", "issues"}, {"current", "issues"}, {"next", "issues"}):
         return None
+    keys = [key for key in PPT_FLOW_ORDER if key in sections]
     left, top = geometry["left"], geometry["top"]
     width = geometry["body_left"] + geometry["body_width"] - left
     height = geometry["bottom"] - top
     inset = geometry["label_width"] + PPT_FLOW_GAP
-    has_issue_content = not _is_empty_section_content("\n".join(item["text"] for item in sections["issues"]))
-    issue_widths = _flow_issue_width_candidates(
-        width, inset, PPT_ISSUE_WIDTH_FRACTIONS, has_content=has_issue_content,
-    )
-    wide_issue_widths = _flow_issue_width_candidates(
-        width, inset, (*PPT_ISSUE_WIDTH_FRACTIONS, 0.40), has_content=has_issue_content,
-    )
     for font_size in PPT_BODY_FONT_STEPS:
-        if len(keys) == 2:
-            primary = "current" if "current" in keys else "next"
-            for right_width in issue_widths:
+        # 只有两个左侧栏目同时存在，才允许问题占据完整右栏。
+        if set(sections) == {"current", "next", "issues"} and all(sections.values()):
+            has_content = not _is_empty_section_content("\n".join(item["text"] for item in sections["issues"]))
+            for right_width in _flow_issue_width_candidates(
+                width, inset, PPT_ISSUE_WIDTH_FRACTIONS, has_content=has_content,
+            ):
                 left_width = width - PPT_FLOW_GAP - right_width
-                if min(right_width, left_width) - inset < Pt(24):
+                if min(left_width, right_width) - inset < Pt(24):
                     continue
-                if (_flow_required_height(primary, sections[primary], left_width - inset, font_size) <= height
-                        and _flow_required_height("issues", sections["issues"], right_width - inset, font_size) <= height):
-                    return [
-                        _flow_fragment(primary, sections[primary], (left, top, left_width, height), geometry, font_size),
-                        _flow_fragment("issues", sections["issues"],
-                                       (left + left_width + PPT_FLOW_GAP, top, right_width, height), geometry, font_size),
-                    ]
-            continue
-        candidates = []
-        full_current_min = _flow_required_height("current", sections["current"], width - inset, font_size)
-        # Retain width preference order without narrowing substantive issues
-        # below their share of the body area, excluding both labels and gaps.
-        for mode, widths in (("side", issue_widths), ("wide", wide_issue_widths)):
-            for width_rank, right_width in enumerate(widths):
-                left_width = width - PPT_FLOW_GAP - right_width
-                if min(right_width, left_width) - inset < Pt(24):
-                    continue
-                current_width = left_width if mode == "side" else width
-                current_min = _flow_required_height("current", sections["current"], current_width - inset, font_size)
+                current_min = _flow_required_height("current", sections["current"], left_width - inset, font_size)
                 next_min = _flow_required_height("next", sections["next"], left_width - inset, font_size)
                 issue_min = _flow_required_height("issues", sections["issues"], right_width - inset, font_size)
-                bottom_min = next_min if mode == "side" else max(next_min, issue_min)
-                upper_limit = height - PPT_FLOW_GAP - bottom_min
-                if current_min > upper_limit or (mode == "side" and issue_min > height):
+                if current_min + next_min + PPT_FLOW_GAP > height or issue_min > height:
                     continue
-                current_height = min(max(round((height - PPT_FLOW_GAP) * 0.70), current_min), upper_limit)
-                bottom_top = top + current_height + PPT_FLOW_GAP
-                bottom_height = height - current_height - PPT_FLOW_GAP
-                right_left = left + left_width + PPT_FLOW_GAP
+                current_height = min(max(round((height - PPT_FLOW_GAP) * 0.70), current_min),
+                                     height - PPT_FLOW_GAP - next_min)
                 rectangles = {
-                    "current": (left, top, current_width, current_height),
-                    "next": (left, bottom_top, left_width, bottom_height),
-                    "issues": (right_left, top if mode == "side" else bottom_top,
-                               right_width, height if mode == "side" else bottom_height),
+                    "current": (left, top, left_width, current_height),
+                    "next": (left, top + current_height + PPT_FLOW_GAP, left_width,
+                             height - current_height - PPT_FLOW_GAP),
+                    "issues": (left + left_width + PPT_FLOW_GAP, top, right_width, height),
                 }
-                page = [_flow_fragment(key, sections[key], rectangles[key], geometry, font_size)
-                        for key in ("current", "next", "issues")]
-                candidates.append(((1 if mode == "side" else 2, width_rank), page))
-        # If neither column arrangement works, give each section its own full
-        # row. Never reclaim padding or label height to produce a thin footer.
-        next_min = _flow_required_height("next", sections["next"], width - inset, font_size)
-        issue_min = _flow_required_height("issues", sections["issues"], width - inset, font_size)
-        if full_current_min + next_min + issue_min + 2 * PPT_FLOW_GAP <= height:
-            current_height = height - next_min - issue_min - 2 * PPT_FLOW_GAP
-            next_top = top + current_height + PPT_FLOW_GAP
-            rectangles = {
-                "current": (left, top, width, current_height),
-                "next": (left, next_top, width, next_min),
-                "issues": (left, next_top + next_min + PPT_FLOW_GAP, width, issue_min),
-            }
-            page = [_flow_fragment(key, sections[key], rectangles[key], geometry, font_size)
-                    for key in ("current", "next", "issues")]
-            candidates.append(((3, 0), page))
-        if candidates:
-            return min(candidates, key=lambda candidate: candidate[0])[1]
+                return [_flow_fragment(key, sections[key], rectangles[key], geometry, font_size) for key in keys]
+        minimums = [_flow_required_height(key, sections[key], width - inset, font_size) for key in keys]
+        extra = height - sum(minimums) - PPT_FLOW_GAP * (len(keys) - 1)
+        if extra < 0:
+            continue
+        page = []
+        for index, (key, minimum) in enumerate(zip(keys, minimums)):
+            row_height = minimum + (extra if index == 0 else 0)
+            page.append(_flow_fragment(key, sections[key], (left, top, width, row_height), geometry, font_size))
+            top += row_height + PPT_FLOW_GAP
+        return page
     return None
 
 
@@ -3968,15 +3986,16 @@ def build_weekly_presentation(
                 "fits": fits,
                 "slides": [cloned],
             })
-        standard_columns = set(_output_sections(project)) == {"current", "next", "issues"}
+        section_keys = set(_output_sections(project))
+        standard_columns = "issues" in section_keys and bool(section_keys & {"current", "next"})
         if not standard_columns and not needs_section_reflow and all(group["fits"] for group in prepared_groups):
             for group in prepared_groups:
                 place_before_outro(group["source_slide"])
                 generated_groups.append(group)
             continue
 
-        # Standard projects share the adaptive column policy even when their
-        # source boxes fit; distinct custom columns retain fitting source pages.
+        # Reflow issue-bearing projects so source layouts cannot retain an
+        # issue column beside only progress or only plans.
         for group in prepared_groups:
             _remove_slide(presentation, group["source_slide"])
         flow_template = template_slide if template_slide is not None else (
@@ -4014,6 +4033,8 @@ def build_weekly_presentation(
     result["stats"]["qa_status"] = qa["status"]
     result["stats"]["error_count"] = sum(item["severity"] == "error" for item in result["issues"])
     result["stats"]["warning_count"] = sum(item["severity"] == "warning" for item in result["issues"])
+    for slide in presentation.slides:
+        _normalize_no_issue_color(slide)
     presentation.save(target)
 
 
@@ -4245,6 +4266,8 @@ def _meeting_body_paragraph(
     for run in paragraph.xpath("./w:r"):
         run.get_or_add_rPr().get_or_add_b().val = heading
     paragraph = _apply_meeting_source_colors(paragraph, value, key, slides, source_style=source_style)
+    if _section_is_issue(key) and _is_no_issue_text(value):
+        _set_word_paragraph_color(paragraph, "000000")
     if heading:
         for run in paragraph.xpath("./w:r"):
             run.get_or_add_rPr().get_or_add_b().val = True
@@ -4280,6 +4303,16 @@ def build_weekly_meeting_document(
 ) -> None:
     """在部门周例会模板中填充项目进度、计划及源文件实际补充栏目。"""
     document = Document(template)
+    for table in document.tables:
+        for row in table.rows:
+            for attendance_cell in row.cells:
+                for paragraph in attendance_cell.paragraphs:
+                    if re.search(r"应到\s*\d+\s*人", paragraph.text):
+                        value = re.sub(r"应到\s*\d+\s*人", "应到26人", paragraph.text)
+                        # 实到和请假人数不能从历史模板推断。
+                        value = re.sub(r"实到\s*\d+\s*人", "实到待填写", value)
+                        value = re.sub(r"请假\s*\d+\s*人", "请假待填写", value)
+                        _clear_paragraph_runs(paragraph, value)
     date_cell = _meeting_date_cell(document)
     _clear_paragraph_runs(date_cell.paragraphs[0], datetime.strptime(result["week_end"], "%Y-%m-%d").strftime("%Y/%m/%d"))
     cell = _meeting_cell(document)
