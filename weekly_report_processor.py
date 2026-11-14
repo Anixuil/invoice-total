@@ -1177,6 +1177,14 @@ MEETING_ONLY_PROJECTS = {
 }
 
 
+def _excluded_weekly_source(value: str) -> bool:
+    """前端和物业移动端为独立工作汇报，不纳入部门汇总的两份成品。"""
+    name = Path(_text(value).replace("\\", "/")).stem
+    compact = re.sub(r"\s+", "", name)
+    return bool(re.match(r"^前端(?:周报|工作周报|$)", compact)
+                or re.match(r"^物业(?:智能体)?移动端", compact))
+
+
 def _meeting_only_identity(*values: str) -> str:
     compact = [re.sub(r"\s+", "", _text(value)) for value in values]
     if any("广西团队" in value for value in compact):
@@ -1226,6 +1234,9 @@ def _project_result(project: dict[str, Any], slides: list[dict[str, Any]], issue
 
 def _apply_report_preferences(deck, meeting):
     """统一两个输出的项目取舍、姓名和顺序。"""
+    deck = [p for p in deck if not _excluded_weekly_source(p["title"])
+            and not _is_meeting_only_project(p)]
+    meeting = [p for p in meeting if not _excluded_weekly_source(p["title"])]
     available = {_normalize_title(p["title"]) for p in deck + meeting if p.get("slides")}
     excluded = set()
     if _normalize_title("AI大脑") in available:
@@ -1281,6 +1292,15 @@ def process_weekly_report(
     parsed_files = []
     all_issues = []
     for index, (path, display_name) in enumerate(presentation_sources, start=1):
+        if _excluded_weekly_source(display_name):
+            # 整份排除，防止文件内的业务项目页匹配到其他模板后混入汇总。
+            issue = {"severity": "info", "code": "excluded_weekly_source", "label": "非汇总范围",
+                     "file": display_name, "slide": 0, "location": "文件", "project": "",
+                     "detail": "前端周报和物业移动端不纳入项目周报 PPT 或周例会 Word。",
+                     "suggestion": "该文件保留在上传清单中，但不参与内容合并。"}
+            parsed_files.append({"file": display_name, "slide_count": 0, "slides": [], "issues": [issue]})
+            all_issues.append(issue)
+            continue
         if _is_generated_artifact(display_name):
             artifact_issue = {"severity": "info", "code": "generated_artifact", "label": "历史成品已忽略", "file": display_name, "slide": 0, "location": "文件", "project": "", "detail": "该文件看起来是历史汇总周报，不作为本次项目源。", "suggestion": "保留在目录中用于追溯，但不参与合并。"}
             parsed_files.append({"file": display_name, "slide_count": 0, "slides": [], "issues": [artifact_issue]})
@@ -1406,7 +1426,8 @@ def process_weekly_report(
             all_issues.append({"severity": "warning", "code": "multiple_sources", "label": "多个源文件合并", "file": "、".join(project["source_files"]), "slide": 0, "location": project["title"], "project": project["title"], "detail": "同一项目来自多个周报文件，系统按源文件和页码顺序合并。", "suggestion": "确认这些文件是否是同一项目的不同内容页。"})
 
     for parsed in parsed_files:
-        if parsed["file"] and not parsed["slides"] and not _is_generated_artifact(parsed["file"]):
+        if (parsed["file"] and not parsed["slides"] and not _is_generated_artifact(parsed["file"])
+                and not _excluded_weekly_source(parsed["file"])):
             all_issues.append({"severity": "warning", "code": "no_project_slides", "label": "未识别项目页", "file": parsed["file"], "slide": 0, "location": "源文件", "project": "", "detail": "文件中没有识别到本周进度、下周计划或问题等周报字段。", "suggestion": "检查是否为封面、结束页或不符合模板的版式。"})
 
     week_end = current_report_date()
@@ -1751,10 +1772,10 @@ def _is_no_issue_text(value: str) -> bool:
 
 
 def _normalize_no_issue_color(slide) -> None:
-    """问题正文为“无”时覆盖源文件红色，不改变栏目标题颜色。"""
+    """所有栏目正文的“无”统一黑色，不改变栏目标题和实际内容颜色。"""
     entries = _flatten_shapes(slide.shapes)
     for entry in entries:
-        if _entry_role(entry) != "body" or not _section_is_issue(_body_section_key(entries, entry)):
+        if _entry_role(entry) != "body":
             continue
         shape = entry["shape"]
         if not getattr(shape, "has_text_frame", False):
@@ -1762,6 +1783,19 @@ def _normalize_no_issue_color(slide) -> None:
         for paragraph in shape.text_frame.paragraphs:
             if _is_no_issue_text(paragraph.text):
                 paragraph.font.color.rgb = RGBColor(0, 0, 0)
+                properties = paragraph._p.get_or_add_pPr()
+                for name in ("buClr", "buClrTx"):
+                    for element in properties.findall(qn(f"a:{name}")):
+                        properties.remove(element)
+                bullet_color = OxmlElement("a:buClr")
+                rgb = OxmlElement("a:srgbClr")
+                rgb.set("val", "000000")
+                bullet_color.append(rgb)
+                properties.insert_element_before(
+                    bullet_color, "a:buSzTx", "a:buSzPct", "a:buSzPts", "a:buFontTx",
+                    "a:buFont", "a:buNone", "a:buAutoNum", "a:buChar", "a:buBlip",
+                    "a:tabLst", "a:defRPr", "a:extLst",
+                )
                 for run in paragraph.runs:
                     run.font.color.rgb = RGBColor(0, 0, 0)
 
@@ -4266,7 +4300,7 @@ def _meeting_body_paragraph(
     for run in paragraph.xpath("./w:r"):
         run.get_or_add_rPr().get_or_add_b().val = heading
     paragraph = _apply_meeting_source_colors(paragraph, value, key, slides, source_style=source_style)
-    if _section_is_issue(key) and _is_no_issue_text(value):
+    if _is_no_issue_text(value):
         _set_word_paragraph_color(paragraph, "000000")
     if heading:
         for run in paragraph.xpath("./w:r"):
