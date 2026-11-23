@@ -1248,8 +1248,10 @@ def _apply_report_preferences(deck, meeting):
     for project in deck + meeting:
         title = _normalize_title(project["title"])
         default_reporter = ""
-        if project["key"] == _canonical_title("金智维K-Loghub日志平台") or "kloghub" in title:
+        if project["key"] == _canonical_title("金智维K-Loghub日志平台") or "kloghub" in title or title == "日志":
             default_reporter = "李礼辛"
+        elif project["key"] == _canonical_title("国信证券指标管理平台") or title == "指标":
+            default_reporter = "窦欢欢"
         elif title == _normalize_title("前端周报"):
             default_reporter = "林宇萍"
         if default_reporter:
@@ -2633,6 +2635,13 @@ def _linear_flow_page_plan(
 
     while pending:
         key, paragraph = pending[0]
+        # Decide where the complete plan starts before placing its first item.
+        # An overlong plan starts on a fresh page and then flows normally.
+        if key == "next" and page and page[-1]["section"] != key:
+            whole_plan = [entry for entry in pending if entry[0] == key]
+            if not fits(_flow_append(page, whole_plan), minimum_font):
+                finish_page()
+                continue
         unit_count, tail_pair = 1, False
         # A short plan followed only by "无" is one placement unit. Pulling just
         # the plan forward would create a whole page containing a single "无".
