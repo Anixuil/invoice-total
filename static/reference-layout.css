@@ -9,7 +9,7 @@ body.holo-theme .page-root[data-page="reimbursement"] .route-content .drop { wid
 body.holo-theme .page-root[data-page="reimbursement"] .route-content .drop:hover, body.holo-theme .page-root[data-page="reimbursement"] .route-content .drop.drag { border-color:var(--accent);background:#fffaf3 }
 body.holo-theme .page-root[data-page="reimbursement"] .route-content .drop strong { display:block;font-size:16px }
 body.holo-theme .page-root[data-page="reimbursement"] .route-content .drop span { display:block;margin-top:8px;color:var(--muted);font-size:13px }
-body.holo-theme .page-root[data-page="reimbursement"] .route-content input { display:none }
+body.holo-theme .page-root[data-page="reimbursement"] .route-content input[type="file"] { display:none }
 body.holo-theme .page-root[data-page="reimbursement"] .route-content button { font:inherit;cursor:pointer }
 body.holo-theme .page-root[data-page="reimbursement"] .route-content .primary { margin-top:17px;padding:10px 18px;border:0;border-radius:5px;background:var(--accent);color:#fff;font-size:14px;font-weight:700 }
 body.holo-theme .page-root[data-page="reimbursement"] .route-content .primary:disabled { opacity:.52;cursor:wait }

@@ -6,6 +6,8 @@ export function createPage(context) {
   function mount() {
     const input=root.querySelector('#file'),zone=root.querySelector('#drop'),name=root.querySelector('#name'),button=root.querySelector('#generate'),buttonLabel=root.querySelector('#generateLabel'),status=root.querySelector('#status'),result=root.querySelector('#result'),progressBox=root.querySelector('#progress'),progressStage=root.querySelector('#progressStage'),progressPercent=root.querySelector('#progressPercent'),progressBar=root.querySelector('#progressBar'),progressDetail=root.querySelector('#progressDetail');
       let selected,busy=false;
+      const isImage = () => selected && /\.(png|jpe?g)$/i.test(selected.name);
+      const review = setupReview(context, byId, setLoading);
     
       function setProgress(stage,percent,detail,progressState=''){
         state.progress = { stage, percent, detail, state: progressState };
@@ -25,18 +27,20 @@ export function createPage(context) {
         zone.setAttribute('aria-disabled',String(active));
         button.classList.toggle('is-loading',active);
         button.setAttribute('aria-busy',String(active));
-        buttonLabel.textContent=active?'正在生成':'生成 PDF';
+        buttonLabel.textContent=active?(isImage()?'正在处理':'正在生成'):(isImage()?'识别截图':'生成 PDF');
       }
     
       function set(file){
         if(!file||busy)return;
-        if(!file.name.toLowerCase().endsWith('.docx')){
-          status.textContent='请选择 DOCX 格式的报销信息文件。';
+        if(!/\.(docx|png|jpe?g)$/i.test(file.name) || file.size > 50 * 1024 * 1024){
+          status.textContent='请选择 50 MB 以内的 DOCX、PNG 或 JPEG 文件。';
           status.className='status error';
           return;
         }
         context.downloads.clear();
         selected=file;
+        review.reset();
+        setLoading(false);
         name.textContent=file.name;
         button.disabled=false;
         status.textContent='';
@@ -82,12 +86,32 @@ export function createPage(context) {
       }
     
       zone.addEventListener('keydown',event=>{if((event.key==='Enter'||event.key===' ')&&!busy){event.preventDefault();input.click();}});
+      context.listenGlobal(document, 'paste', event => {
+        if (busy || event.defaultPrevented || !event.clipboardData) return;
+        const clipboard = event.clipboardData;
+        const imageItem = [...clipboard.items].find(item =>
+          item.kind === 'file' && /^(image\/png|image\/jpeg)$/.test(item.type)
+        );
+        const image = imageItem?.getAsFile() || [...clipboard.files].find(file =>
+          /^(image\/png|image\/jpeg)$/.test(file.type)
+        );
+        if (!image) return;
+        event.preventDefault();
+        const extension = image.type === 'image/jpeg' ? 'jpg' : 'png';
+        const file = new File([image], `剪贴板截图.${extension}`, {type: image.type});
+        set(file);
+        if (selected === file) status.textContent = '已粘贴截图，点击「识别截图」继续。';
+      });
       input.addEventListener('change',()=>set(input.files[0]));
       ['dragenter','dragover'].forEach(type=>zone.addEventListener(type,event=>{event.preventDefault();if(!busy)zone.classList.add('drag')}));
       ['dragleave','drop'].forEach(type=>zone.addEventListener(type,event=>{event.preventDefault();zone.classList.remove('drag')}));
       zone.addEventListener('drop',event=>set(event.dataTransfer.files[0]));
       button.addEventListener('click',async()=>{
         if(!selected||busy)return;
+        if(isImage()){
+          await review.recognize(selected);
+          return;
+        }
         context.downloads.clear();
         const downloadVersion=context.downloads.version;
         setLoading(true);
@@ -123,4 +147,124 @@ export function createPage(context) {
     Object.defineProperty(state, "busy", { enumerable: true, get: () => busy, set: value => { busy = value; } });
   }
   return context.lifecycle(mount);
+}
+
+function setupReview(context, byId, setLoading) {
+  const panel = byId('review');
+  const header = byId('headerFields');
+  const rows = byId('detailRows');
+  const form = byId('reviewForm');
+  const message = byId('reviewMessage');
+  const labels = {
+    reimbursement_number: '报销编号', claimant: '报销人', department: '所属部门',
+    report_date: '填报日期', contract_number: '立项号', total_amount: '报销总金额', notes: '备注'
+  };
+  let previewUrl;
+
+  function field(parent, key, title, value, required = true) {
+    const label = document.createElement('label');
+    label.textContent = title;
+    const input = document.createElement(key === 'notes' ? 'textarea' : 'input');
+    input.name = key;
+    input.value = value || '';
+    input.required = required;
+    if (required) input.placeholder = '待补录';
+    if (key === 'report_date') input.type = 'date';
+    if (key === 'amount' || key === 'total_amount') {
+      input.inputMode = 'decimal';
+      input.pattern = '[0-9]{1,6}([.][0-9]{1,2})?';
+    }
+    label.append(input);
+    parent.append(label);
+  }
+
+  function addRow(data = {}) {
+    const row = document.createElement('div');
+    row.className = 'review-row';
+    for (const [key, title] of Object.entries({type:'类型', purpose:'用途', amount:'金额'})) {
+      field(row, key, title, data[key]);
+    }
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.textContent = '删除';
+    remove.onclick = () => { row.remove(); balance(); };
+    row.append(remove);
+    rows.append(row);
+    balance();
+  }
+
+  function balance() {
+    const total = header.querySelector('[name="total_amount"]');
+    const amounts = [...rows.querySelectorAll('[name="amount"]')];
+    const complete = amounts.length && amounts.every(input => input.validity.valid);
+    const sum = amounts.reduce((n, input) => n + Math.round(Number(input.value) * 100), 0);
+    const diff = Math.round(Number(total.value) * 100) - sum;
+    byId('balance').textContent = complete && total.validity.valid
+      ? `明细合计 ${(sum / 100).toFixed(2)} 元 · 差额 ${(diff / 100).toFixed(2)} 元`
+      : '请补全报销总金额和明细金额。';
+    byId('exportReviewed').disabled = !complete || !total.validity.valid || diff !== 0;
+  }
+
+  function reset() {
+    panel.hidden = true;
+    byId('sourceImage').removeAttribute('src');
+    if (previewUrl) context.revokeObjectURL(previewUrl);
+    previewUrl = null;
+    header.replaceChildren();
+    rows.replaceChildren();
+    message.textContent = '';
+  }
+
+  async function recognize(file) {
+    setLoading(true);
+    const status = byId('status');
+    status.className = 'status';
+    status.textContent = '正在识别审批截图…';
+    try {
+      const data = new FormData();
+      data.append('file', file);
+      const response = await context.fetch('/api/reimbursement/recognize', {method:'POST', body:data});
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.detail || '识别失败，请重试');
+      reset();
+      previewUrl = context.createObjectURL(file);
+      byId('sourceImage').src = previewUrl;
+      for (const [key, title] of Object.entries(labels)) {
+        field(header, key, title, body.fields[key], !['notes', 'contract_number'].includes(key));
+      }
+      (body.details.length ? body.details : [{}]).forEach(addRow);
+      panel.hidden = false;
+      status.textContent = body.missing.length ? '待补录：' + body.missing.join('、') : '请核对下方字段和明细。';
+      panel.scrollIntoView({block:'start'});
+    } catch (error) {
+      status.className = 'status error';
+      status.textContent = error.message;
+    } finally { setLoading(false); }
+  }
+
+  byId('addDetail').onclick = () => addRow();
+  form.oninput = balance;
+  form.onsubmit = async event => {
+    event.preventDefault();
+    const values = element => Object.fromEntries([...element.querySelectorAll('[name]')].map(input => [input.name, input.value]));
+    const payload = {fields:values(header), details:[...rows.children].map(values)};
+    context.downloads.clear();
+    const version = context.downloads.version;
+    setLoading(true);
+    byId('reviewFields').disabled = true;
+    message.textContent = '正在生成并核验 PDF…';
+    try {
+      const response = await context.fetch('/api/reimbursement/generate-reviewed', {
+        method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)
+      });
+      if (!response.ok) throw new Error((await response.json()).detail || '生成失败');
+      context.downloads.request({blob:await response.blob(), key:'result', version, filename:'报销单.pdf'});
+      message.textContent = 'PDF 已生成并通过核验。';
+    } catch (error) { message.textContent = error.message; }
+    finally {
+      byId('reviewFields').disabled = false;
+      setLoading(false);
+    }
+  };
+  return {reset, recognize};
 }

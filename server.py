@@ -31,7 +31,8 @@ from pathlib import PurePosixPath
 
 import pymupdf as fitz
 from fastapi import BackgroundTasks, Body, FastAPI, File, HTTPException, Query, UploadFile
-from fastapi.responses import FileResponse
+from reimbursement_screenshot import ReviewedForm, recognize_image, reviewed_reimbursement
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from invoice_total import Extractor, sum_money
@@ -1721,6 +1722,33 @@ async def weekly_report_file_export(job_id: str, file_kind: str):
     if not target.is_file():
         raise HTTPException(status_code=410, detail="周报结果文件不存在或已清理，请重新上传")
     return FileResponse(target, media_type=media_types[file_kind], filename=target.name)
+
+
+@app.post("/api/reimbursement/recognize")
+async def recognize_reimbursement(file: UploadFile = File(...)):
+    data = await file.read(REIMBURSEMENT_MAX_SIZE + 1)
+    if len(data) > REIMBURSEMENT_MAX_SIZE:
+        raise HTTPException(413, "截图超过 50 MB")
+    try:
+        return await asyncio.to_thread(recognize_image, data)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.post("/api/reimbursement/generate-reviewed")
+def generate_reviewed_reimbursement(form: ReviewedForm):
+    try:
+        reimbursement, date = reviewed_reimbursement(form)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "reimbursement.pdf"
+            render_reimbursement_pdf(reimbursement, path, generated_at=date)
+            report = validate_reimbursement_pdf(reimbursement, path, date)
+            if not report["ok"]:
+                raise ValueError("PDF 核验失败：" + "、".join(report["errors"]))
+            return Response(path.read_bytes(), media_type="application/pdf",
+                            headers={"Content-Disposition": 'attachment; filename="reimbursement.pdf"'})
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
 
 
 if __name__ == "__main__":

@@ -336,7 +336,17 @@ def render_reimbursement_pdf(
         # insert_pdf preserves every original template drawing and image unchanged.
         output.insert_pdf(template, from_page=0, to_page=0)
         page = output[-1]
-        _text(page, fitz.Rect(135, 119, 285, 136), reimbursement.fields.get("department", ""))
+        department = reimbursement.fields.get("department", "")
+        # Start beyond the printed department label and leave space before the year.
+        department_rect = fitz.Rect(168, 120, 310, 136)
+        if len(department) * 10 > department_rect.width:
+            _, font = _notes_font(page)
+            size = min(10, (department_rect.width - 1) / font.text_length(department, fontsize=1))
+            if size < 6:
+                raise ValueError("部门全称超出模板宽度，请核对部门名称")
+            _text(page, department_rect, department, fontsize=size, preserve_full_text=True)
+        else:
+            _text(page, department_rect, department)
         _text(page, fitz.Rect(510, 23, 700, 41), reimbursement.fields.get("reimbursement_number", ""), fontname="tiro")
         contract_rect = fitz.Rect(510, 42, 700, 60)
         # The supplied template includes placeholder glyphs in this cell.

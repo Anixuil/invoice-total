@@ -11,7 +11,7 @@
 :where(.page-root[data-page="reimbursement"]) .drop.drag {border-color:var(--accent);background:var(--surface-soft);}
 :where(.page-root[data-page="reimbursement"]) .drop strong {display:block;font-size:16px;}
 :where(.page-root[data-page="reimbursement"]) .drop span {display:block;margin-top:8px;color:var(--muted);font-size:13px;}
-:where(.page-root[data-page="reimbursement"]) input {display:none;}
+:where(.page-root[data-page="reimbursement"]) input[type="file"] {display:none;}
 :where(.page-root[data-page="reimbursement"]) button {font:inherit;cursor:pointer;}
 :where(.page-root[data-page="reimbursement"]) .primary {margin-top:17px;padding:10px 18px;border:0;border-radius:5px;background:var(--accent);color:var(--text);font-size:14px;font-weight:700;}
 :where(.page-root[data-page="reimbursement"]) .primary:disabled {opacity:.52;cursor:wait;}
@@ -58,4 +58,18 @@
 
 
 
+}
+
+@layer page-layout {
+  .page-root[data-page="reimbursement"] .review {padding:20px;border:1px solid var(--line);background:var(--paper);}
+  .review-grid {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px;}
+  .source-preview {overflow:auto;max-height:72vh;border:1px solid var(--line);}
+  .source-preview img {display:block;width:100%;}
+  .review fieldset {margin:0;padding:12px;border:1px solid var(--line);min-width:0;}
+  .review .field-grid,.review-row {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;}
+  .review-row {margin-bottom:12px;align-items:end;border-top:1px solid var(--line);padding-top:10px;}
+  .review label {display:grid;gap:4px;}
+  .review input,.review textarea {display:block;width:100%;padding:7px;color:inherit;background:var(--paper);border:1px solid var(--line);font:inherit;}
+  .review input:required:placeholder-shown {border-style:dashed;}
+  @media(max-width:760px){.review-grid {grid-template-columns:1fr;}.source-preview {max-height:32vh;}}
 }
