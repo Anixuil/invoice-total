@@ -22,7 +22,8 @@ $requiredFiles = @(
     "invoice_total.py",
     "jira_processor.py",
     "weekly_report_processor.py",
-    "reimbursement_generator.py"
+    "reimbursement_generator.py",
+    "reimbursement_screenshot.py"
 )
 
 $requiredDirectories = @(
