@@ -27,7 +27,7 @@ RUN --mount=type=cache,id=invoice-total-pip,target=/root/.cache/pip,sharing=lock
     python -m pip install -r requirements.txt \
         --index-url "${PIP_INDEX_URL}"
 
-COPY invoice_total.py jira_processor.py weekly_report_processor.py reimbursement_generator.py server.py ./
+COPY invoice_total.py jira_processor.py weekly_report_processor.py reimbursement_generator.py reimbursement_screenshot.py server.py ./
 COPY jira_creator ./jira_creator
 COPY static ./static
 COPY templates ./templates
