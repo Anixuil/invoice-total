@@ -53,6 +53,9 @@ DEFAULT_ROSTER = [
     "chenyu",
     "muzhengyi",
     "limenghao",
+    "wenjunjie",
+    "wangzihao",
+    "zhangriyang",
 ]
 
 # 每日汇总不再统计已移出名单的账号；周报名单保持不变。
@@ -69,6 +72,7 @@ WEEKLY_ROSTER = [
     ("linyuping", "林宇萍"), ("wuyutian", "吴宇天"),
     ("caoyuan", "曹原"), ("liuxin01", "刘昕"),
     ("limenghao", "李梦豪"),
+    ("wenjunjie", "文俊杰"), ("wangzihao", "王子豪"), ("zhangriyang", "张日洋"),
 ]
 WEEKLY_NAME_MAP = dict(WEEKLY_ROSTER, **{"liuying": "刘颖"})
 WEEKLY_FILE_KEYS = {
