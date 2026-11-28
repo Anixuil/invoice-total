@@ -8,7 +8,6 @@ from copy import deepcopy
 from datetime import date, datetime, timedelta, timezone
 from difflib import SequenceMatcher
 from functools import lru_cache
-from io import BytesIO
 from pathlib import Path
 import math
 import os
@@ -29,6 +28,7 @@ from pptx.enum.dml import MSO_FILL_TYPE
 from pptx.enum.shapes import MSO_AUTO_SHAPE_TYPE, MSO_SHAPE_TYPE
 from pptx.enum.text import MSO_ANCHOR, MSO_AUTO_SIZE, PP_ALIGN
 from pptx.opc.constants import RELATIONSHIP_TYPE as RT
+from pptx.parts.image import ImagePart
 from pptx.oxml.ns import qn
 from pptx.oxml.xmlchemy import OxmlElement
 from pptx.util import Centipoints, Pt
@@ -1254,6 +1254,10 @@ def _apply_report_preferences(deck, meeting):
             default_reporter = "窦欢欢"
         elif title == _normalize_title("前端周报"):
             default_reporter = "林宇萍"
+        elif any(name in title for name in ("咖啡指数", "应急", "中信证券", "绿证")):
+            default_reporter = "郑乐园"
+        elif "阳江" in title:
+            default_reporter = "李礼辛"
         if default_reporter:
             # 默认值替代模板姓名和占位符；源周报明确填写的姓名仍优先。
             source_reporters = list(dict.fromkeys(
@@ -1509,10 +1513,18 @@ def _copy_relationships(source_slide, target_slide, element) -> None:
                 source_rel = source_slide.part.rels[source_rid]
             except KeyError:
                 continue
-            if source_rel.reltype == RT.IMAGE:
-                _, target_rid = target_slide.part.get_or_add_image_part(BytesIO(source_rel.target_part.blob))
-            elif source_rel.is_external:
+            if source_rel.is_external:
                 target_rid = target_slide.part.relate_to(source_rel.target_ref, source_rel.reltype, is_external=True)
+            elif source_rel.reltype == RT.IMAGE:
+                # PPTX 已记录格式，直接复制媒体部件可保留 SVG 等矢量图。
+                source = source_rel.target_part
+                package = target_slide.part.package
+                target = next((part for part in package._image_parts
+                               if part.content_type == source.content_type and part.blob == source.blob), None)
+                if target is None:
+                    target = ImagePart(package.next_image_partname(source.partname.ext),
+                                       source.content_type, package, source.blob)
+                target_rid = target_slide.part.relate_to(target, RT.IMAGE)
             elif source_rel.reltype.endswith("/tags"):
                 # 标签是 PowerPoint 的可选元数据，跨文件复制没有视觉影响。
                 parent = node.getparent()

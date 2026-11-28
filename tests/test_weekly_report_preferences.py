@@ -40,7 +40,11 @@ def test_bold_heading_has_no_inherited_indent():
 
 
 def test_reporter_defaults_apply_to_both_outputs():
-    for title, expected in [("前端周报", "林宇萍"), ("K-Loghub日志", "李礼辛")]:
+    for title, expected in [
+        ("前端周报", "林宇萍"), ("K-Loghub日志", "李礼辛"), ("咖啡指数", "郑乐园"),
+        ("应急项目", "郑乐园"), ("中信证券", "郑乐园"), ("绿证平台", "郑乐园"),
+        ("阳江项目", "李礼辛"),
+    ]:
         for source in ([], [{"reporter": "待补充"}], [{"reporter": ""}]):
             item = {**project(title, "旧模板姓名"), "slides": source}
             deck, meeting = _apply_report_preferences([dict(item)], [dict(item)])
@@ -48,7 +52,7 @@ def test_reporter_defaults_apply_to_both_outputs():
 
 
 def test_explicit_source_reporter_takes_priority():
-    for title in ("前端周报", "K-Loghub日志"):
+    for title in ("前端周报", "K-Loghub日志", "咖啡指数", "应急", "中信证券", "绿证", "阳江"):
         item = {**project(title), "slides": [{"reporter": "本周汇报人"}]}
         deck, meeting = _apply_report_preferences([dict(item)], [dict(item)])
         assert deck[0]["reporter"] == meeting[0]["reporter"] == "本周汇报人"
