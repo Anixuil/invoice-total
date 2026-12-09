@@ -1,30 +1,31 @@
-from weekly_report_processor import _apply_report_preferences, _canonical_title, _normalize_body_hierarchy
+from weekly_report_processor import _apply_report_preferences, _canonical_title, _normalize_body_hierarchy, _template_projects
 from pptx import Presentation
 from pptx.util import Inches
 
 
 def project(title, reporter="", source=True):
     return {"title": title, "key": _canonical_title(title), "reporter": reporter,
-            "slides": [1] if source else []}
+            "slides": [{"reporter": reporter}] if source else []}
 
 
 def test_preferences_filter_group_and_align():
-    deck = [project("数据大脑"), project("咖啡指数", "郑乐园"), project("其他项目"),
+    deck = [project("咖啡指数", "郑乐园"), project("其他项目"),
             project("墨巡MiciusOps智能运维平台"), project("AI大脑"),
             project("墨巡AIops", "郑乐园"), project("金智维K-Loghub日志平台")]
     guangxi = {**project("广西团队"), "meeting_only": "guangxi"}
     actual, meeting = _apply_report_preferences(deck, [guangxi] + list(reversed(deck)))
-    assert [p["title"] for p in actual] == ["咖啡指数", "墨巡AIops", "其他项目", "AI大脑", "金智维K-Loghub日志平台"]
+    assert [p["title"] for p in actual] == ["咖啡指数", "AI大脑", "墨巡AIops", "其他项目", "金智维K-Loghub日志平台"]
     assert [p["key"] for p in meeting[:-1]] == [p["key"] for p in actual]
     assert meeting[-1] is guangxi
     assert actual[-1]["reporter"] == "李礼辛"
 
 
-def test_old_projects_remain_without_new_sources():
-    old = project("数据大脑")
-    new = project("AI大脑", source=False)
-    deck, _ = _apply_report_preferences([old, new], [])
-    assert old in deck
+def test_old_brain_template_uses_new_project_name_and_reporter():
+    assert _canonical_title("数据大脑") == _canonical_title("AI大脑")
+    for projects in _template_projects():
+        assert [(p["title"], p["reporter"]) for p in projects if p["key"] == _canonical_title("数据大脑")] == [
+            ("AI大脑", "郑乐园")
+        ]
 
 
 def test_bold_heading_has_no_inherited_indent():

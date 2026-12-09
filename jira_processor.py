@@ -29,39 +29,7 @@ STATUS_MAP = {
 }
 KNOWN_STATUSES = set(STATUS_MAP) | {"开放", "已完成", "进行中"}
 
-# 来源文档中的人员顺序。实际数据中没有任务的人员也保留在汇总中，方便周报直接复制。
-DEFAULT_ROSTER = [
-    "linyuping",
-    "liuxin01",
-    "wuyutian",
-    "caoyuan",
-    "zhengleyuan",
-    "douhuanhuan",
-    "xiaozhennan",
-    "sunyanqiang",
-    "linyu01",
-    "lilixin",
-    "fanshuyu",
-    "yinwei",
-    "yuhaicheng",
-    "caiyuanpeng",
-    "ruishunzi",
-    "guanhaojie",
-    "lihongqi",
-    "liwenbo",
-    "mojunyou",
-    "chenyu",
-    "muzhengyi",
-    "limenghao",
-    "wenjunjie",
-    "wangzihao",
-    "zhangriyang",
-]
-
-# 每日汇总不再统计已移出名单的账号；周报名单保持不变。
-DAILY_EXCLUDED_USERS = {"ruishunzi", "mojunyou", "caiyuanpeng"}
-DAILY_ROSTER = [name for name in DEFAULT_ROSTER if name not in DAILY_EXCLUDED_USERS]
-
+# 周报按周例会花名册顺序输出。
 WEEKLY_ROSTER = [
     ("zhoujiayu", "周佳宇"), ("zhengleyuan", "郑乐园"), ("douhuanhuan", "窦欢欢"),
     ("sunyanqiang", "孙艳强"), ("lilixin", "李礼辛"), ("linyu01", "林榆"),
@@ -72,7 +40,18 @@ WEEKLY_ROSTER = [
     ("linyuping", "林宇萍"), ("wuyutian", "吴宇天"),
     ("caoyuan", "曹原"), ("liuxin01", "刘昕"),
     ("limenghao", "李梦豪"),
-    ("wenjunjie", "文俊杰"), ("wangzihao", "王子豪"), ("zhangriyang", "张日洋"),
+    ("wenjunjie", "文俊杰"), ("zhangriyang", "张日洋"), ("wangzihao", "王子豪"),
+]
+# 默认汇总继续保留历史人员，列在当前花名册之后。
+DEFAULT_ROSTER = [username for username, _ in WEEKLY_ROSTER] + ["caiyuanpeng", "ruishunzi", "mojunyou"]
+DAILY_EXCLUDED_USERS = {"zhoujiayu", "ruishunzi", "mojunyou", "caiyuanpeng"}
+# 每日汇总使用独立的人员展示顺序。
+DAILY_ROSTER = [
+    "linyuping", "liuxin01", "wuyutian", "caoyuan", "zhengleyuan",
+    "douhuanhuan", "xiaozhennan", "sunyanqiang", "linyu01", "lilixin",
+    "fanshuyu", "yinwei", "yuhaicheng", "guanhaojie", "lihongqi",
+    "liwenbo", "chenyu", "muzhengyi", "limenghao",
+    "wenjunjie", "zhangriyang", "wangzihao",
 ]
 WEEKLY_NAME_MAP = dict(WEEKLY_ROSTER, **{"liuying": "刘颖"})
 WEEKLY_FILE_KEYS = {

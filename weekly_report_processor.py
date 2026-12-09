@@ -70,8 +70,7 @@ PPT_FLOW_LABEL_FONT_SIZE = 14
 PPT_FLOW_LABEL_LINE_HEIGHT = Pt(18)
 PPT_FLOW_BOTTOM_SAFETY = Pt(4)
 PPT_FLOW_GAP = Pt(6)
-PPT_ISSUE_WIDTH_FRACTIONS = (0.35, 0.30, 0.25, 0.20, 0.15)
-PPT_ISSUE_MIN_BODY_FRACTION = 0.25
+PPT_ISSUE_WIDTH_FRACTION = 0.35
 PPT_FLOW_LABEL_HEIGHT = PPT_FLOW_LABEL_LINE_HEIGHT * 4 + 2 * PPT_BODY_MARGIN_TOP
 IGNORED_SLIDE_TITLES = (
     "在建项目整体情况",
@@ -94,7 +93,9 @@ TITLE_ALIASES = {
     "五矿日志项目": "五矿证券日志管理项目",
     "金智维K-Loghub日志平台": "五矿证券日志管理项目",
     "K-Loghub日志平台": "五矿证券日志管理项目",
+    "K-Loghub日志": "五矿证券日志管理项目",
     "墨巡miciusops智能运维平台": "墨巡MiciusOps智能运维平台",
+    "数据大脑": "AI大脑",
     "市场工作成果与计划": "本周市场工作成果与计划",
     # 源周报使用简称，会议纪要模板使用完整栏目名。
     "其他": "demo开发、客户交流、其他",
@@ -362,6 +363,11 @@ def _template_projects() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
             continue
         key = _canonical_title(match.group(1))
         meeting_projects.append({"id": f"meeting_{len(meeting_projects) + 1}", "key": key, "title": match.group(1), "reporter": match.group(2)})
+    for project in deck_projects + meeting_projects:
+        if project["key"] == "ai大脑":
+            project["title"] = "AI大脑"
+        if _is_moxun_or_ai_brain(project):
+            project["reporter"] = "郑乐园"
     return deck_projects, meeting_projects
 
 
@@ -1216,7 +1222,6 @@ def _project_result(project: dict[str, Any], slides: list[dict[str, Any]], issue
     if not supplementary:
         supplementary = [{"title": "本周问题", "kind": "issue", "content": "无"}]
     problems = _merge_section_blocks(item["content"] for item in supplementary if item["kind"] == "issue")
-    reporter = next((item["reporter"] for item in slides if item["reporter"]), project["reporter"])
     project_issues = [item for item in issues if item.get("project") == project["title"] or item.get("project") == project.get("key")]
     has_error = any(item["severity"] == "error" for item in project_issues)
     has_warning = any(item["severity"] == "warning" for item in project_issues)
@@ -1224,12 +1229,67 @@ def _project_result(project: dict[str, Any], slides: list[dict[str, Any]], issue
     if not slides:
         current = next_plan = problems = "无"
     return {
-        "id": project["id"], "key": project["key"], "title": project["title"], "reporter": reporter,
+        "id": project["id"], "key": project["key"], "title": project["title"], "reporter": project["reporter"],
         "template_slide": project.get("template_slide"),
         "status": status, "source_kind": source_kind, "slides": slides, "source_files": sorted({item["file"] for item in slides}),
         "current": current, "next": next_plan, "issues": problems, "checks": project_issues,
         "supplementary_sections": supplementary,
     }
+
+
+def _is_kloghub(project):
+    title = _normalize_title(project["title"])
+    return project["key"] == _canonical_title("金智维K-Loghub日志平台") or "kloghub" in title or title == "日志"
+
+
+def _is_moxun_or_ai_brain(project):
+    return project["key"] == "ai大脑" or project["key"].startswith("墨巡")
+
+
+def _is_guoxin(project):
+    return project["key"] in {"国信证券指标管理平台", "国信", "指标"} or _normalize_title(project["title"]) == "指标"
+
+
+def _group_assigned_projects(projects, fallback_reporters=None):
+    groups = {}
+    project_groups = {}
+    for project in projects:
+        reporter = project_reporter(project)
+        if reporter in {"", "待补充"} and fallback_reporters:
+            reporter = fallback_reporters.get(project["key"], "")
+        # 多人联名时按同一组姓名归类；未署名的项目各自保留位置。
+        names = frozenset(re.split(r"[、,，]+", reporter))
+        group = names if reporter not in {"", "待补充"} else ("未署名", project["key"])
+        groups.setdefault(group, []).append(project)
+        project_groups[project["key"]] = group
+
+    order = list(groups)
+    for members in groups.values():
+        members.sort(key=lambda p: (p.get("meeting_only") == "guangxi",
+                                    "咖啡指数" not in p["title"], _is_guoxin(p)))
+    property_group = project_groups.get("物业商机智能体")
+    agent_group = project_groups.get("智能体")
+    if property_group is not None and agent_group is not None:
+        property_rows = groups[property_group]
+        agent_rows = groups[agent_group]
+        agent = next(p for p in agent_rows if p["key"] == "智能体")
+        agent_rows.remove(agent)
+        prop = next(p for p in property_rows if p["key"] == "物业商机智能体")
+        if property_group == agent_group:
+            property_rows.insert(property_rows.index(prop) + 1, agent)
+        else:
+            property_rows.remove(prop)
+            property_rows.append(prop)
+            agent_rows.insert(0, agent)
+            order.remove(agent_group)
+            order.insert(order.index(property_group) + 1, agent_group)
+    for project in projects:
+        if project.get("meeting_only") == "guangxi":
+            last_group = project_groups[project["key"]]
+            order.remove(last_group)
+            order.append(last_group)
+            break
+    return [p for group in order for p in groups[group]]
 
 
 def _apply_report_preferences(deck, meeting):
@@ -1239,42 +1299,45 @@ def _apply_report_preferences(deck, meeting):
     meeting = [p for p in meeting if not _excluded_weekly_source(p["title"])]
     available = {_normalize_title(p["title"]) for p in deck + meeting if p.get("slides")}
     excluded = set()
-    if _normalize_title("AI大脑") in available:
-        excluded.add(_normalize_title("数据大脑"))
     if _normalize_title("墨巡AIops") in available:
         excluded.update(_normalize_title(t) for t in ("墨巡智能运维平台", "墨巡MiciusOps智能运维平台"))
     deck = [p for p in deck if _normalize_title(p["title"]) not in excluded]
     meeting = [p for p in meeting if _normalize_title(p["title"]) not in excluded]
+    template_defaults = {p["key"]: p["reporter"] for p in meeting + deck
+                         if p.get("reporter") not in {None, "", "待补充"}}
     for project in deck + meeting:
         title = _normalize_title(project["title"])
-        default_reporter = ""
-        if project["key"] == _canonical_title("金智维K-Loghub日志平台") or "kloghub" in title or title == "日志":
+        identity = project.get("meeting_only")
+        default_reporter = template_defaults.get(project["key"], project["reporter"])
+        if identity in MEETING_ONLY_PROJECTS:
+            default_reporter = MEETING_ONLY_PROJECTS[identity][1]
+        elif project["key"] == _canonical_title("物业商机智能体"):
+            default_reporter = "周佳宇"
+        elif _is_kloghub(project):
             default_reporter = "李礼辛"
-        elif project["key"] == _canonical_title("国信证券指标管理平台") or title == "指标":
-            default_reporter = "窦欢欢"
+        elif _is_guoxin(project):
+            default_reporter = "王璐"
+        elif project["key"] == "智能体":
+            default_reporter = "官浩杰"
+        elif _is_moxun_or_ai_brain(project) or project["key"] == _canonical_title("demo开发、客户交流、其他"):
+            default_reporter = "郑乐园"
         elif title == _normalize_title("前端周报"):
             default_reporter = "林宇萍"
         elif any(name in title for name in ("咖啡指数", "应急", "中信证券", "绿证")):
             default_reporter = "郑乐园"
         elif "阳江" in title:
             default_reporter = "李礼辛"
-        if default_reporter:
-            # 默认值替代模板姓名和占位符；源周报明确填写的姓名仍优先。
-            source_reporters = list(dict.fromkeys(
-                _text(slide.get("reporter")) for slide in project.get("slides", [])
-                if isinstance(slide, dict) and _text(slide.get("reporter")) not in {"", "待补充"}
-            ))
-            project["reporter"] = "、".join(source_reporters) or default_reporter
-    anchor = next((p for p in deck if "咖啡指数" in p["title"]), None)
-    if anchor is not None:
-        grouped = [p for p in deck if p is anchor or project_reporter(p) == "郑乐园"]
-        rest = [p for p in deck if all(p is not g for g in grouped)]
-        position = sum(all(p is not g for g in grouped) for p in deck[:deck.index(anchor)])
-        deck = rest[:position] + [anchor] + [p for p in grouped if p is not anchor] + rest[position:]
+        source_reporters = dict.fromkeys(
+            name for slide in project.get("slides", [])
+            if (name := _text(slide.get("reporter"))) not in {"", "待补充"}
+        )
+        project["reporter"] = "、".join(source_reporters) or default_reporter
+    deck = _group_assigned_projects(deck)
     rank = {p["key"]: i for i, p in enumerate(deck)}
     meeting_keys = {p["key"] for p in meeting}
     meeting.extend({**p} for p in deck if p["key"] not in meeting_keys)
     meeting.sort(key=lambda p: (p.get("meeting_only") == "guangxi", rank.get(p["key"], len(rank))))
+    meeting = _group_assigned_projects(meeting, {p["key"]: project_reporter(p) for p in deck})
     return deck, meeting
 
 
@@ -1339,6 +1402,10 @@ def process_weekly_report(
                 all_issues.append({"severity": "warning", "code": "unmatched_slide", "label": "项目页未对应", "file": slide["file"], "slide": slide["slide"], "location": "标题区域", "project": "", "detail": "源项目页没有可识别的标题，无法自动添加。", "suggestion": "在页面顶部补充项目名称和汇报人。"})
                 continue
             added_projects.setdefault(key, []).append(slide)
+
+    if not by_key.get("智能体"):
+        deck_projects = [p for p in deck_projects if p["key"] != "智能体"]
+        meeting_projects = [p for p in meeting_projects if p["key"] != "智能体"]
 
     for project in expected:
         if project["key"] in meeting_only_keys:
@@ -1412,20 +1479,6 @@ def process_weekly_report(
         }
         meeting_results.append({**_project_result(project, slides, all_issues, "周例会"),
                                 "meeting_only": identity})
-    for project in meeting_results:
-        # 优先使用源文件姓名；市场、广西和物业项目缺少姓名时采用约定默认值。
-        reporters = dict.fromkeys(
-            _text(slide.get("reporter")) for slide in project["slides"]
-            if _text(slide.get("reporter"))
-        )
-        project["reporter"] = "、".join(reporters)
-        identity = project.get("meeting_only")
-        if identity in MEETING_ONLY_PROJECTS and project["reporter"] in {"", "待补充"}:
-            project["reporter"] = MEETING_ONLY_PROJECTS[identity][1]
-        if (project["key"] == _canonical_title("物业商机智能体")
-                and project["reporter"] in {"", "待补充"}):
-            project["reporter"] = "周佳宇"
-
     deck_results, meeting_results = _apply_report_preferences(deck_results, meeting_results)
     for project in deck_results + meeting_results:
         if len(project["source_files"]) > 1:
@@ -2479,16 +2532,6 @@ def _flow_fragment(key: str, paragraphs: list[dict[str, Any]], rectangle: tuple[
     }
 
 
-def _flow_issue_width_candidates(
-    width: int, inset: int, fractions: tuple[float, ...], *, has_content: bool,
-) -> list[int]:
-    """Keep substantive issue text at least a quarter of the two body widths."""
-    shared_width = width - PPT_FLOW_GAP
-    body_width = max(0, shared_width - 2 * inset)
-    minimum = inset + math.ceil(body_width * PPT_ISSUE_MIN_BODY_FRACTION) if has_content else 0
-    return list(dict.fromkeys(max(minimum, round(shared_width * fraction)) for fraction in fractions))
-
-
 def _standard_flow_page(sections: dict[str, list[Any]], geometry: dict[str, int]) -> list[dict[str, Any]] | None:
     """问题仅可跨进度和计划两行放右侧，否则每个栏目独占整行。"""
     if set(sections) not in ({"current", "next", "issues"}, {"current", "issues"}, {"next", "issues"}):
@@ -2498,21 +2541,16 @@ def _standard_flow_page(sections: dict[str, list[Any]], geometry: dict[str, int]
     width = geometry["body_left"] + geometry["body_width"] - left
     height = geometry["bottom"] - top
     inset = geometry["label_width"] + PPT_FLOW_GAP
-    for font_size in PPT_BODY_FONT_STEPS:
-        # 只有两个左侧栏目同时存在，才允许问题占据完整右栏。
-        if set(sections) == {"current", "next", "issues"} and all(sections.values()):
-            has_content = not _is_empty_section_content("\n".join(item["text"] for item in sections["issues"]))
-            for right_width in _flow_issue_width_candidates(
-                width, inset, PPT_ISSUE_WIDTH_FRACTIONS, has_content=has_content,
-            ):
-                left_width = width - PPT_FLOW_GAP - right_width
-                if min(left_width, right_width) - inset < Pt(24):
-                    continue
-                current_min = _flow_required_height("current", sections["current"], left_width - inset, font_size)
-                next_min = _flow_required_height("next", sections["next"], left_width - inset, font_size)
-                issue_min = _flow_required_height("issues", sections["issues"], right_width - inset, font_size)
-                if current_min + next_min + PPT_FLOW_GAP > height or issue_min > height:
-                    continue
+    if len(keys) == 3 and all(sections.values()):
+        shared_width = width - PPT_FLOW_GAP
+        right_width = round(shared_width * PPT_ISSUE_WIDTH_FRACTION)
+        left_width = shared_width - right_width
+        font_size = PPT_BODY_FONT_STEPS[0]
+        if min(left_width, right_width) - inset >= Pt(24):
+            current_min = _flow_required_height("current", sections["current"], left_width - inset, font_size)
+            next_min = _flow_required_height("next", sections["next"], left_width - inset, font_size)
+            issue_min = _flow_required_height("issues", sections["issues"], right_width - inset, font_size)
+            if current_min + next_min + PPT_FLOW_GAP <= height and issue_min <= height:
                 current_height = min(max(round((height - PPT_FLOW_GAP) * 0.70), current_min),
                                      height - PPT_FLOW_GAP - next_min)
                 rectangles = {
@@ -2522,6 +2560,7 @@ def _standard_flow_page(sections: dict[str, list[Any]], geometry: dict[str, int]
                     "issues": (left + left_width + PPT_FLOW_GAP, top, right_width, height),
                 }
                 return [_flow_fragment(key, sections[key], rectangles[key], geometry, font_size) for key in keys]
+    for font_size in PPT_BODY_FONT_STEPS:
         minimums = [_flow_required_height(key, sections[key], width - inset, font_size) for key in keys]
         extra = height - sum(minimums) - PPT_FLOW_GAP * (len(keys) - 1)
         if extra < 0:
@@ -3554,6 +3593,10 @@ def _project_title_shape(slide):
     )
 
 
+def _reporter_suffix(reporter):
+    return f"（汇报人：{reporter or '待补充'}）"
+
+
 def _replace_title(slide, title: str, reporter: str, reference_shape=None) -> None:
     candidates = [shape for shape in _iter_shapes(slide.shapes) if getattr(shape, "has_text_frame", False) and _text(shape.text)]
     title_shape = next((shape for shape in candidates if PPT_HEADING.match(_text(shape.text))), candidates[0] if candidates else None)
@@ -3573,7 +3616,7 @@ def _replace_title(slide, title: str, reporter: str, reference_shape=None) -> No
     paragraph.alignment = PP_ALIGN.LEFT
     _clear_paragraph_bullets(paragraph)
     reporter_run = paragraph.add_run()
-    reporter_run.text = f"（汇报人：{reporter or '待补充'}）"
+    reporter_run.text = _reporter_suffix(reporter)
     reporter_run.font.size = Pt(18)
     _set_ppt_run_font(reporter_run, PPT_REPORTER_FONT, bold=False)
     for extra in title_shape.text_frame.paragraphs[1:]:
@@ -4036,7 +4079,9 @@ def build_weekly_presentation(
                 "template_slide": template_slide,
                 "style_reference": cloned,
                 "title_reference": title_reference,
-                "preserve_source_title": True,
+                "preserve_source_title": not (_is_kloghub(project) or _is_guoxin(project)
+                                              or _is_moxun_or_ai_brain(project) or project["key"] == "智能体"
+                                              or (project["reporter"] and _text(source.get("reporter")) in {"", "待补充"})),
                 "compact_fit": fitted,
                 "fits": fits,
                 "slides": [cloned],
@@ -4431,7 +4476,7 @@ def build_weekly_meeting_document(
         heading_template = heading or (headings[0] if headings else bullet_template)
         heading_text = (
             f"{_meeting_heading_number(project_index)}、{project['title']}"
-            f"（汇报人：{project['reporter'] or '待补充'}）"
+            f"{_reporter_suffix(project['reporter'])}"
         )
         identity = project.get("meeting_only")
         tc.append(_paragraph_copy(heading_template, heading_text))
@@ -4474,7 +4519,7 @@ def build_weekly_meeting_document(
                 for value, style in _meeting_source_lines(content, section_key, project["slides"]):
                     tc.append(_meeting_body_paragraph(
                         bullet_template, value, section_key, project["slides"], style,
-                        color="000000", default_bullet=False,
+                        color="000000", default_bullet=section_key == _supplementary_key("项目概览"),
                     ))
             tc.append(_paragraph_copy(blank_template, "", keep_with_next=False))
     _set_meeting_body_size(cell)
