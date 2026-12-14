@@ -35,8 +35,8 @@ export function createPage(context) {
     const WEEKLY_STAT_WATCHDOG_MS = WEEKLY_STAT_POLL_TIMEOUT_MS + 15000;
     const weeklyStatFileNames = {
       'new-tasks': '本周新增任务数.xlsx', 'completed-tasks': '本周完成任务数.xlsx',
-      'new-defects': '本周新增缺陷数.xlsx', 'fixed-defects': '本周已修复缺陷数.xlsx',
-      'delayed-defects': '本周延期缺陷数.xlsx', 'pending-defects': '总挂起缺陷数.xlsx',
+      'new-defects': '本周新增bug数.xlsx', 'fixed-defects': '本周已修复bug数.xlsx',
+      'delayed-defects': '本周延期bug数.xlsx', 'pending-defects': '总挂起bug数.xlsx',
       'delayed-tasks': '本周延期任务数.xlsx', 'pending-tasks': '总挂起任务数.xlsx'
     };
     let generatedStatKey = '';
@@ -922,13 +922,13 @@ export function createPage(context) {
     
     function renderWeeklySummary(items) {
       const target = byId('summaryView');
-      const headers = ['姓名','本周新增任务数','本周完成任务数','本周新增缺陷数','本周已修复缺陷数','本周延期缺陷数','总挂起缺陷数','本周延期任务数','总挂起任务数'];
+      const headers = ['序号','姓名','本周新增任务数','本周完成任务数','本周新增bug数','本周已修复bug数','本周延期bug数','总挂起bug数','本周延期任务数','总挂起任务数'];
       const keys = ['new_task_count','completed_task_count','new_defect_count','fixed_defect_count','delayed_defect_count','pending_defect_count','delayed_task_count','pending_task_count'];
-      target.innerHTML = `<div class="table-scroll"><table class="summary-table"><thead><tr>${headers.map(header => `<th>${header}</th>`).join('')}</tr></thead><tbody>${items.map(item => `<tr><td><strong>${esc(item['姓名'])}</strong></td>${keys.map((key, index) => `<td class="${index >= 4 && item[key] ? 'is-warning' : ''}">${item[key] || (index >= 4 ? '' : 0)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+      target.innerHTML = `<div class="table-scroll"><table class="summary-table"><thead><tr>${headers.map(header => `<th>${header}</th>`).join('')}</tr></thead><tbody>${items.map(item => `<tr><td>${esc(item['序号'])}</td><td><strong>${esc(item['姓名'])}</strong></td>${keys.map((key, index) => `<td class="${index >= 4 && item[key] ? 'is-warning' : ''}">${item[key] || (index >= 4 ? '' : 0)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
     }
     
     function renderWeeklyDetails(sections) {
-      const labels = { delayed_defects: '本周延期缺陷数', pending_defects: '总挂起缺陷数', delayed_tasks: '本周延期任务数', pending_tasks: '总挂起任务数' };
+      const labels = { delayed_defects: '本周延期bug数', pending_defects: '总挂起bug数', delayed_tasks: '本周延期任务数', pending_tasks: '总挂起任务数' };
       const target = byId('detailView');
       target.innerHTML = Object.entries(labels).map(([key, label]) => `<h3>${label}</h3><div class="table-scroll"><table><thead><tr><th>问题关键字</th><th>状态</th><th>概要</th><th>经办人</th><th>开发人员</th><th>交付日期</th><th>解决结果</th><th>归属备注</th></tr></thead><tbody>${(sections[key] || []).map(row => `<tr><td>${esc(row.issue_key)}</td><td>${esc(row.status)}</td><td>${esc(row.summary)}</td><td>${esc(row.assignee)}</td><td>${esc(row.developer)}</td><td>${esc(row.delivery_date || '')}</td><td>${esc(row.resolution || '')}</td><td>${esc(row.owner_note || '')}</td></tr>`).join('')}</tbody></table></div>`).join('');
     }

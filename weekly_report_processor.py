@@ -85,6 +85,8 @@ TITLE_ALIASES = {
     "南京银行": "南京银行混沌测试",
     "南京银行项目周报": "南京银行混沌测试",
     "南京混沌测试": "南京银行混沌测试",
+    "混沌测试产品": "混沌测试",
+    "南京银行混沌测试项目周报": "南京银行混沌测试",
     "应急平台": "应急指挥调度平台",
     "应急演练指挥调度平台": "应急指挥调度平台",
     "中信证劵应急指挥调度平台二期": "中信证券应急指挥调度平台二期",
@@ -130,6 +132,9 @@ def _canonical_title(value: str) -> str:
     return NORMALIZED_ALIASES.get(normalized, normalized)
 
 
+CHAOS_REPORT_KEYS = frozenset({"南京银行混沌测试", "混沌测试"})
+
+
 def _title_score(left: str, right: str) -> tuple[float, str]:
     left_raw = _normalize_title(left)
     right_raw = _normalize_title(right)
@@ -141,6 +146,8 @@ def _title_score(left: str, right: str) -> tuple[float, str]:
     right_key = _canonical_title(right)
     if left_key == right_key:
         return 0.96, "alias"
+    if {left_key, right_key} == CHAOS_REPORT_KEYS:
+        return 0.0, "none"
     shorter, longer = sorted((left_key, right_key), key=len)
     if len(shorter) >= 4 and shorter in longer and len(shorter) / len(longer) >= 0.55:
         return 0.84, "similar"
@@ -268,6 +275,11 @@ def _output_sections(value: dict[str, Any]) -> dict[str, dict[str, str]]:
         sections[key] = {**section, "content": _merge_section_blocks(
             [sections[key]["content"], section["content"]] if key in sections else [section["content"]]
         )}
+    # 只有模板项目未匹配到源页时才留空。单个源页没有 slides 字段。
+    if value.get("slides") == []:
+        for key in SECTION_DISPLAY:
+            if key in sections:
+                sections[key]["content"] = ""
     return sections
 
 
@@ -803,7 +815,11 @@ def parse_presentation_source(path: str | Path, display_name: str, expected: lis
     slide_count = len(presentation.slides)
     for slide_number, slide in enumerate(presentation.slides, start=1):
         entries = slide_entries[slide_number - 1]
-        identity = source_identity or _meeting_only_identity(*_slide_title(entries)[:2])
+        title, reporter, title_mode = _slide_title(entries)
+        # 混合汇报中，银行项目和混沌测试产品各自独立，不能随整份文件归入会议专题。
+        identity = "" if _canonical_title(title) in CHAOS_REPORT_KEYS else (
+            source_identity or _meeting_only_identity(title, reporter)
+        )
         if identity:
             # 会议专用汇报的评价/实操标签也可能位于左侧，不能套用右栏限制。
             for entry in entries:
@@ -824,7 +840,6 @@ def parse_presentation_source(path: str | Path, display_name: str, expected: lis
         if not has_sections:
             issues.append({"severity": "info", "code": "non_project_slide", "label": "非项目页", "file": display_name, "slide": slide_number, "location": "整页", "project": "", "detail": "封面、结束页或说明页未纳入项目合并。", "suggestion": "如需纳入，请在模板中增加对应项目页。"})
             continue
-        title, reporter, title_mode = _slide_title(entries)
         if not title:
             issues.append({"severity": "error", "code": "title_missing", "label": "项目标题缺失", "file": display_name, "slide": slide_number, "location": "标题区域", "project": "", "detail": "项目页存在内容字段，但没有可识别的项目标题。", "suggestion": "补充项目名称并放在页面顶部。"})
             continue
@@ -1201,6 +1216,8 @@ def _meeting_only_identity(*values: str) -> str:
 
 
 def _meeting_slide_identity(slide: dict[str, Any]) -> str:
+    if slide.get("project_key") in CHAOS_REPORT_KEYS:
+        return ""
     return slide.get("meeting_only") or _meeting_only_identity(
         slide.get("reporter", ""), slide.get("title", ""), slide.get("project_title", ""),
         Path(_text(slide.get("file")).replace("\\", "/")).name,
@@ -1316,7 +1333,7 @@ def _apply_report_preferences(deck, meeting):
         elif _is_kloghub(project):
             default_reporter = "李礼辛"
         elif _is_guoxin(project):
-            default_reporter = "王璐"
+            default_reporter = "窦欢欢"
         elif project["key"] == "智能体":
             default_reporter = "官浩杰"
         elif _is_moxun_or_ai_brain(project) or project["key"] == _canonical_title("demo开发、客户交流、其他"):
@@ -2541,7 +2558,9 @@ def _standard_flow_page(sections: dict[str, list[Any]], geometry: dict[str, int]
     width = geometry["body_left"] + geometry["body_width"] - left
     height = geometry["bottom"] - top
     inset = geometry["label_width"] + PPT_FLOW_GAP
-    if len(keys) == 3 and all(sections.values()):
+    if len(keys) == 3 and (all(sections.values()) or all(
+        not any(item["text"].strip() for item in items) for items in sections.values()
+    )):
         shared_width = width - PPT_FLOW_GAP
         right_width = round(shared_width * PPT_ISSUE_WIDTH_FRACTION)
         left_width = shared_width - right_width
@@ -2936,6 +2955,8 @@ def _render_flow_page(slide, fragments: list[dict[str, Any]], geometry: dict[str
         frame._txBody.bodyPr.set("vert", "horz")
         for element in list(frame._txBody.findall(qn("a:p"))):
             frame._txBody.remove(element)
+        if not fragment["paragraphs"]:
+            frame.add_paragraph()
         for item in fragment["paragraphs"]:
             element = deepcopy(item["xml"])
             if item.get("source_slide") is not None:
@@ -3636,7 +3657,7 @@ def _finalize_generated_titles(generated_groups: list[dict[str, Any]]) -> None:
 
 
 def _fill_missing_project_sections(slide) -> None:
-    """在缺少源文件时保留项目模板页，并在各内容区域填入“无”。"""
+    """在缺少源文件时保留项目模板页，清空各栏正文。"""
     entries = _flatten_shapes(slide.shapes)
     for section_key in SECTION_DISPLAY:
         labels = [entry for entry in entries if _is_section_label(entry["text"], section_key)]
@@ -3664,7 +3685,7 @@ def _fill_missing_project_sections(slide) -> None:
         body.text_frame.margin_left = 0
         body.text_frame.vertical_anchor = MSO_ANCHOR.TOP
         paragraph = body.text_frame.paragraphs[0]
-        _clear_paragraph_runs(paragraph, "无")
+        _clear_paragraph_runs(paragraph, "")
         paragraph.alignment = PP_ALIGN.LEFT
         _clear_paragraph_bullets(paragraph)
         for extra in body.text_frame.paragraphs[1:]:
@@ -3781,6 +3802,7 @@ def _normalize_slide_section_labels(slide) -> None:
 def _write_project_sections(slide, section_values: dict[str, Any], *, format_bodies: bool = True) -> None:
     """Write the audited section values back into a cloned source project slide."""
     entries = _flatten_shapes(slide.shapes)
+    output = _output_sections(section_values)
     # The issue column in the supplied template is a grouped shape whose body
     # overlaps the main column geometrically. Its content is preserved here;
     # only the independently laid-out current/next-week sections are rebuilt.
@@ -3790,12 +3812,12 @@ def _write_project_sections(slide, section_values: dict[str, Any], *, format_bod
             continue
         populated = [entry for entry in bodies if _text(entry["text"])]
         if (len(populated) == 1
-                and _clean_content(populated[0]["text"]) == _clean_content(section_values.get(key, ""))
-                and _flow_content_key(populated[0]["text"]) == _flow_content_key(section_values.get(key, ""))):
+                and _clean_content(populated[0]["text"]) == _clean_content(output[key]["content"])
+                and _flow_content_key(populated[0]["text"]) == _flow_content_key(output[key]["content"])):
             # Keep matching rich paragraphs, including soft breaks in a single
             # paragraph. The second comparison also catches removed duplicates.
             continue
-        bodies[0]["shape"].text = _normalized_section_content(section_values.get(key, ""))
+        bodies[0]["shape"].text = output[key]["content"]
         for entry in bodies[1:]:
             entry["shape"].text = ""
     if format_bodies:
@@ -3805,7 +3827,7 @@ def _write_project_sections(slide, section_values: dict[str, Any], *, format_bod
             continue
         bodies = _section_body_entries(entries, _supplementary_key(section["title"], section["kind"]))
         if bodies and all(_is_empty_section_content(entry["text"]) for entry in bodies):
-            bodies[0]["shape"].text = "无"
+            bodies[0]["shape"].text = output[_supplementary_key(section["title"], section["kind"])]["content"]
             for entry in bodies[1:]:
                 entry["shape"].text = ""
     _normalize_slide_section_labels(slide)
@@ -4012,13 +4034,14 @@ def build_weekly_presentation(
                 cloned = _clone_source_slide(presentation, word_template)
                 _expand_template_groups(cloned)
                 _replace_title(cloned, project["title"], project["reporter"], title_reference)
+                output = _output_sections(source)
                 section_shapes = _flow_section_shapes(cloned)
                 for key in ("current", "next"):
                     bodies = section_shapes[key]["bodies"]
                     if not bodies:
                         raise ValueError(f"项目“{project['title']}”模板缺少 {SECTION_DISPLAY[key]}正文区域")
                     bodies.sort(key=lambda shape: shape.width * shape.height, reverse=True)
-                    bodies[0].text = _normalized_section_content(source.get(key))
+                    bodies[0].text = output[key]["content"]
                     for shape in bodies[1:]:
                         shape.text = ""
                 supplementary = _supplementary_sections(source)
@@ -4036,7 +4059,7 @@ def build_weekly_presentation(
                     if section and not bodies:
                         raise ValueError(f"项目“{project['title']}”模板缺少补充栏目正文区域")
                     for body_index, shape in enumerate(bodies):
-                        shape.text = _normalized_section_content(section["content"]) if section and body_index == 0 else ""
+                        shape.text = output[_supplementary_key(section["title"], section["kind"])]["content"] if section and body_index == 0 else ""
                 # Multiple real sections cannot share one template slot. Use
                 # the same dynamic flow renderer as overflowing PPT sources.
                 needs_section_reflow = needs_section_reflow or len(supplementary) > len(slots)
@@ -4314,7 +4337,7 @@ def _meeting_source_lines(content: str, key: str, slides: list[dict[str, Any]]):
     """Match repeated text in source order rather than assigning the first style to all."""
     records = [record for slide in slides for record in slide.get("paragraph_styles", {}).get(key, [])]
     cursor = 0
-    for value in _normalized_section_content(content).splitlines():
+    for value in (content or "").splitlines():
         if not value.strip():
             continue
         needle = re.sub(r"\s+", "", _clean_line(value))
@@ -4467,7 +4490,8 @@ def build_weekly_meeting_document(
         color = "FF0000" if section.get("kind") == "issue" else "000000"
         label_template = label_templates.get(key) or label_templates.get("current") or bullet_template
         tc.append(_paragraph_copy(label_template, title, color, bold=True, keep_with_next=True))
-        for value, style in _meeting_source_lines(section.get("content"), key, [source_slide]):
+        content = _normalized_section_content(section.get("content"))
+        for value, style in _meeting_source_lines(content, key, [source_slide]):
             tc.append(_meeting_body_paragraph(bullet_template, value, key, [source_slide], style, color=color))
         tc.append(_paragraph_copy(blank_template, "", keep_with_next=False))
 
@@ -4478,6 +4502,7 @@ def build_weekly_meeting_document(
             f"{_meeting_heading_number(project_index)}、{project['title']}"
             f"{_reporter_suffix(project['reporter'])}"
         )
+        output = _output_sections(project)
         identity = project.get("meeting_only")
         tc.append(_paragraph_copy(heading_template, heading_text))
         if identity == "guangxi" and project["slides"]:
@@ -4499,13 +4524,13 @@ def build_weekly_meeting_document(
             # 小节名只跟随后面的首段；正文沿用参考文档的自然跨页设置。
             label_text = "本周工作完成情况：" if identity and key == "current" else SECTION_DISPLAY[key]
             tc.append(_paragraph_copy(label_template, label_text, bold=True, keep_with_next=True))
-            for value, style in _meeting_source_lines(project.get(key), key, project["slides"]):
+            for value, style in _meeting_source_lines(output[key]["content"], key, project["slides"]):
                 tc.append(_meeting_body_paragraph(bullet_template, value, key, project["slides"], style))
             tc.append(_paragraph_copy(blank_template, "", keep_with_next=False))
         for section in _supplementary_sections(project):
             title = section["title"].rstrip("：:") + "："
-            content = _normalized_section_content(section["content"])
             section_key = _supplementary_key(section["title"], section["kind"])
+            content = output[section_key]["content"]
             if section["kind"] == "issue":
                 label_template = label_templates.get("issues") or bullet_template
                 tc.append(_paragraph_copy(label_template, title, "FF0000", bold=True, keep_with_next=True))
@@ -4801,11 +4826,13 @@ def export_weekly_report_xlsx(result: dict[str, Any], target: str | Path) -> Non
     header_fill = PatternFill("solid", fgColor="181816")
     header_font = Font(color="FFFFFF", bold=True)
 
-    def supplementary_text(project: dict[str, Any]) -> str:
-        return "\n\n".join(
-            section["title"].rstrip("：:") + "：\n" + _normalized_section_content(section["content"])
+    def report_cells(project: dict[str, Any]) -> list[str]:
+        output = _output_sections(project)
+        supplementary = "\n\n".join(
+            section["title"].rstrip("：:") + "：\n" + output[_supplementary_key(section["title"], section["kind"])]["content"]
             for section in _supplementary_sections(project)
-        ) or "无"
+        )
+        return [output["current"]["content"], output["next"]["content"], supplementary]
 
     def add_sheet(title: str, headers: list[str], rows: list[list[Any]]) -> None:
         sheet = workbook.create_sheet(title)
@@ -4833,12 +4860,12 @@ def export_weekly_report_xlsx(result: dict[str, Any], target: str | Path) -> Non
     add_sheet(
         "项目整合",
         ["项目", "汇报人", "状态", "源文件", "源页码", "本周进展", "下周计划", "补充内容"],
-        [[item["title"], item["reporter"], item["status"], "、".join(item["source_files"]), "、".join(str(slide["slide"]) for slide in item["slides"]), _normalized_section_content(item.get("current")), _normalized_section_content(item.get("next")), supplementary_text(item)] for item in result["projects"]],
+        [[item["title"], item["reporter"], item["status"], "、".join(item["source_files"]), "、".join(str(slide["slide"]) for slide in item["slides"]), *report_cells(item)] for item in result["projects"]],
     )
     add_sheet(
         "周例会内容",
         ["项目", "汇报人", "本周进展", "下周计划", "补充内容"],
-        [[item["title"], item["reporter"], _normalized_section_content(item.get("current")), _normalized_section_content(item.get("next")), supplementary_text(item)] for item in result["meeting_projects"]],
+        [[item["title"], item["reporter"], *report_cells(item)] for item in result["meeting_projects"]],
     )
     add_sheet(
         "文件目录",

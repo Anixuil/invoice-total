@@ -12,6 +12,7 @@ const routes = new Map([
   ['/weekly-report', { page: 'weekly-report', title: '周报整合 · 本地工具' }],
   ['/reimbursement', { page: 'reimbursement', title: '报销单生成' }],
   ['/image-to-ppt', { page: 'image-to-ppt', title: '图片转 PPT · 本地工具' }],
+  ['/golden-spin', { page: 'golden-spin', title: '黄金屎坨坨 · 桌面摆件' }],
 ]);
 const outlet = document.getElementById('pageOutlet');
 const status = document.getElementById('routeStatus');

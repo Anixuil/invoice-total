@@ -1,0 +1,41 @@
+<section class="route-content" id="route-content">
+  <header class="hero paper-hero">
+    <div class="brand-mark" aria-hidden="true">
+      <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M8 26c-5 0-6-7-1-9-2-3 0-6 3-7 0-4 5-3 5-7 4 1 6 4 6 7 4 .5 6 4 4 7 5 2 4 9-1 9Z"/>
+        <path d="M10 10c4 1 8 0 10-3M7 17c7 2 16-1 17-5"/>
+      </svg>
+    </div>
+    <div>
+      <p class="eyebrow">桌面解压玩具</p>
+      <h1>黄金屎坨坨</h1>
+    </div>
+    <p class="hero-copy" id="spinHint">点击摆件让它转起来，转动时再点一下可以加速。</p>
+    <div class="album-index" aria-hidden="true"><strong>06</strong><span>DESK / SPIN</span></div>
+  </header>
+
+  <div class="spin-frame">
+    <div class="spin-stage">
+      <button class="spin-toy" type="button" aria-label="旋转黄金屎坨坨" aria-describedby="spinHint" disabled>
+        <img class="spin-desk" alt="" draggable="false">
+        <canvas aria-hidden="true"></canvas>
+      </button>
+      <div class="spin-message" role="status">
+        <span>正在准备桌面…</span>
+        <button class="spin-retry" type="button" hidden>重试</button>
+      </div>
+      <div class="spin-tools" hidden>
+        <button class="spin-reset" type="button" title="停止并复位" aria-label="停止并复位">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11a9 9 0 1 1 2.5 7.3M3 5v6h6"/></svg>
+        </button>
+        <button class="spin-expand" type="button" title="全屏" aria-label="全屏" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path class="spin-open" d="M9 4H4v5m11-5h5v5M4 15v5h5m6 0h5v-5"/>
+            <path class="spin-close" d="M4 9h5V4m6 0v5h5M9 20v-5H4m16 0h-5v5"/>
+          </svg>
+        </button>
+      </div>
+      <span class="spin-announcement" aria-live="polite"></span>
+    </div>
+  </div>
+</section>

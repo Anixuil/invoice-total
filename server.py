@@ -37,6 +37,7 @@ from fastapi.staticfiles import StaticFiles
 
 from invoice_total import Extractor, sum_money
 from jira_processor import (
+    WEEKLY_METRIC_LABELS,
     export_daily_jira_xlsx,
     export_jira_xlsx,
     process_daily_jira_workbook,
@@ -170,6 +171,11 @@ async def weekly_report_index():
 
 @app.get("/reimbursement")
 async def reimbursement_index():
+    return FileResponse(STATIC / "app.html", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/golden-spin")
+async def golden_spin_index():
     return FileResponse(STATIC / "app.html", headers={"Cache-Control": "no-store"})
 
 
@@ -1087,13 +1093,7 @@ def _process_new_task_job(job_id: str) -> None:
                 if current:
                     current["progress"] = update
         stat_key = job.get("stat_key", "new-tasks")
-        metric_map = {
-            "new-tasks": "本周新增任务数", "completed-tasks": "本周完成任务数",
-            "new-defects": "本周新增缺陷数", "fixed-defects": "本周已修复缺陷数",
-            "delayed-defects": "本周延期缺陷数", "pending-defects": "总挂起缺陷数",
-            "delayed-tasks": "本周延期任务数", "pending-tasks": "总挂起任务数",
-        }
-        metric = metric_map.get(stat_key, metric_map["new-tasks"])
+        metric = WEEKLY_METRIC_LABELS.get(stat_key, WEEKLY_METRIC_LABELS["new-tasks"])
         result = process_new_task_statistics(job["xlsx"], job["screenshot"], metric=metric, progress_callback=on_progress) if stat_key in {"new-tasks", "completed-tasks"} else process_screenshot_statistics(job["screenshot"], metric, progress_callback=on_progress)
         with NEW_TASK_JOBS_LOCK:
             job["progress"] = {"stage": "正在生成 Excel", "percent": 85, "detail": f"正在整理{metric}统计结果"}
@@ -1165,7 +1165,7 @@ async def weekly_new_tasks_export(job_id: str):
         if not job or job["status"] != "done":
             raise HTTPException(status_code=409, detail="统计结果尚未生成")
         target = Path(job["output"])
-        metric = {"new-tasks": "本周新增任务数", "completed-tasks": "本周完成任务数", "new-defects": "本周新增缺陷数", "fixed-defects": "本周已修复缺陷数", "delayed-defects": "本周延期缺陷数", "pending-defects": "总挂起缺陷数", "delayed-tasks": "本周延期任务数", "pending-tasks": "总挂起任务数"}.get(job.get("stat_key", "new-tasks"), "周报统计")
+        metric = WEEKLY_METRIC_LABELS.get(job.get("stat_key", "new-tasks"), "周报统计")
     return FileResponse(target, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", filename=f"{metric}.xlsx")
 
 
@@ -1229,8 +1229,7 @@ async def jira_workbook_preview(file: UploadFile = File(...)):
 
 @app.post("/api/jira/screenshot-title-check/{stat_key}")
 async def screenshot_title_check(stat_key: str, screenshot: UploadFile = File(...)):
-    metric_map = {"new-tasks": "本周新增任务数", "completed-tasks": "本周完成任务数", "new-defects": "本周新增缺陷数", "fixed-defects": "本周已修复缺陷数", "delayed-defects": "本周延期缺陷数", "pending-defects": "总挂起缺陷数", "delayed-tasks": "本周延期任务数", "pending-tasks": "总挂起任务数"}
-    metric = metric_map.get(stat_key)
+    metric = WEEKLY_METRIC_LABELS.get(stat_key)
     if not metric:
         raise HTTPException(status_code=400, detail="不支持的统计项")
     if Path(screenshot.filename or "").suffix.lower() not in {".png", ".jpg", ".jpeg", ".webp"}:
@@ -1257,7 +1256,6 @@ async def weekly_screenshot_stats_import(stat_key: str, background_tasks: Backgr
         raise HTTPException(status_code=400, detail="不支持的统计项")
     if Path(screenshot.filename or "").suffix.lower() not in {".png", ".jpg", ".jpeg", ".webp"}:
         raise HTTPException(status_code=400, detail="请上传 PNG、JPG、JPEG 或 WEBP 截图")
-    metric_map = {"new-defects": "本周新增缺陷数", "fixed-defects": "本周已修复缺陷数", "delayed-defects": "本周延期缺陷数", "pending-defects": "总挂起缺陷数", "delayed-tasks": "本周延期任务数", "pending-tasks": "总挂起任务数"}
     root = NEW_TASK_JOB_ROOT / "screenshot-stats"
     root.mkdir(parents=True, exist_ok=True)
     job_id = uuid.uuid4().hex

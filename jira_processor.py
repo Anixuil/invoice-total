@@ -56,13 +56,20 @@ DAILY_ROSTER = [
 WEEKLY_NAME_MAP = dict(WEEKLY_ROSTER, **{"liuying": "刘颖"})
 WEEKLY_FILE_KEYS = {
     "new_tasks": "本周新增任务", "completed_tasks": "本周已完成任务",
-    "new_defects": "本周新增缺陷", "fixed_defects": "本周已修复缺陷",
-    "pending_tasks": "待处理任务", "pending_defects": "总挂起缺陷数",
+    "new_defects": "本周新增bug", "fixed_defects": "本周已修复bug",
+    "pending_tasks": "待处理任务", "pending_defects": "总挂起bug数",
 }
-WEEKLY_STAT_METRICS = (
-    "本周新增任务数", "本周完成任务数", "本周新增缺陷数", "本周已修复缺陷数",
-    "本周延期缺陷数", "总挂起缺陷数", "本周延期任务数", "总挂起任务数",
-)
+WEEKLY_METRIC_LABELS = {
+    "new-tasks": "本周新增任务数",
+    "completed-tasks": "本周完成任务数",
+    "new-defects": "本周新增bug数",
+    "fixed-defects": "本周已修复bug数",
+    "delayed-defects": "本周延期bug数",
+    "pending-defects": "总挂起bug数",
+    "delayed-tasks": "本周延期任务数",
+    "pending-tasks": "总挂起任务数",
+}
+WEEKLY_STAT_METRICS = tuple(WEEKLY_METRIC_LABELS.values())
 
 FIELD_ALIASES = {
     "issue_key": ["问题关键字", "问题键", "issuekey", "key"],
@@ -486,6 +493,11 @@ def process_daily_jira_workbook(path: str | Path, progress_callback: ProgressCal
         workbook.close()
 
 
+def _normalize_weekly_title(value: str) -> str:
+    """兼容旧版周报标题和不同大小写的 bug。"""
+    return value.lower().replace("缺陷", "bug")
+
+
 def discover_weekly_files(paths: list[str | Path]) -> dict[str, Path]:
     """按 Jira 导出文件名识别周报六类来源，忽略 Excel 临时锁定文件。"""
     matches: dict[str, list[Path]] = {key: [] for key in WEEKLY_FILE_KEYS}
@@ -493,8 +505,9 @@ def discover_weekly_files(paths: list[str | Path]) -> dict[str, Path]:
         path = Path(raw_path)
         if path.name.startswith("~$") or path.suffix.lower() != ".xlsx":
             continue
+        filename = _normalize_weekly_title(path.name)
         for key, marker in WEEKLY_FILE_KEYS.items():
-            if marker in path.name:
+            if marker in filename:
                 matches[key].append(path)
                 break
     conflicts = {key: items for key, items in matches.items() if len(items) > 1}
@@ -647,10 +660,10 @@ def process_weekly_statistics(sources: dict[str, str | Path], progress_callback:
             add_count(record, "completed_task_count", "完成任务")
     for record in all_records["new_defects"]:
         if _is_defect(record):
-            add_count(record, "new_defect_count", "新增缺陷")
+            add_count(record, "new_defect_count", "新增bug")
     for record in all_records["fixed_defects"]:
         if _is_defect(record) and _is_completed(record):
-            add_count(record, "fixed_defect_count", "修复缺陷")
+            add_count(record, "fixed_defect_count", "修复bug")
 
     def classify_pending(key: str, defect_field: str, task_field: str, section_key: str, require_overdue: bool = False) -> None:
         for record in all_records[key]:
@@ -786,6 +799,11 @@ def _extract_screenshot_totals(path: str | Path) -> dict[str, int]:
     return totals
 
 
+def _find_weekly_metric(text: str) -> str | None:
+    title = _normalize_weekly_title("".join(text.split()))
+    return next((metric for metric in WEEKLY_STAT_METRICS if metric in title), None)
+
+
 def _validate_screenshot_metric(path: str | Path, expected_metric: str) -> None:
     """Ensure the visible Jira pivot title belongs to the selected statistic row."""
     # A RapidOCR instance owns an ONNX runtime session. Reusing one global
@@ -806,14 +824,14 @@ def _validate_screenshot_metric(path: str | Path, expected_metric: str) -> None:
     with RAPIDOCR_LOCK:
         detected, _ = ocr(header)
     text = "".join(_text(item[1]) for item in detected or [] if len(item) >= 2)
-    actual = next((metric for metric in WEEKLY_STAT_METRICS if metric in text), None)
+    actual = _find_weekly_metric(text)
     if actual is None:
         # Browser chrome and custom Jira layouts can push the title below the fast crop.
         # Fall back to one full-image pass before rejecting a valid screenshot.
         with RAPIDOCR_LOCK:
             detected, _ = ocr(str(path))
         text = "".join(_text(item[1]) for item in detected or [] if len(item) >= 2)
-        actual = next((metric for metric in WEEKLY_STAT_METRICS if metric in text), None)
+        actual = _find_weekly_metric(text)
     if actual is None:
         raise ValueError(f"截图未识别到统计标题，无法确认是否为“{expected_metric}”，请重新截图")
     if actual != expected_metric:
@@ -940,14 +958,9 @@ def export_new_task_statistics_xlsx(result: dict[str, Any], target: str | Path) 
 
 def export_combined_weekly_statistics_xlsx(statistics: dict[str, list[dict[str, Any]]], target: str | Path) -> None:
     """Export the eight independently generated Jira statistics into one weekly sheet."""
-    metrics = [
-        ("new-tasks", "本周新增任务数"), ("completed-tasks", "本周完成任务数"),
-        ("new-defects", "本周新增缺陷数"), ("fixed-defects", "本周已修复缺陷数"),
-        ("delayed-defects", "本周延期缺陷数"), ("pending-defects", "总挂起缺陷数"),
-        ("delayed-tasks", "本周延期任务数"), ("pending-tasks", "总挂起任务数"),
-    ]
+    metrics = WEEKLY_METRIC_LABELS.items()
     values_by_metric = {
-        key: {str(item.get("姓名", "")): item.get(label, "") for item in statistics.get(key, [])}
+        key: {str(item.get("姓名", "")): item.get(label, item.get(label.replace("bug", "缺陷"), "")) for item in statistics.get(key, [])}
         for key, label in metrics
     }
     workbook = Workbook()
@@ -988,7 +1001,10 @@ def export_combined_weekly_statistics_xlsx(statistics: dict[str, list[dict[str, 
     for column in warning_columns:
         if any(is_positive(sheet.cell(row, column).value) for row in range(2, total_row)):
             sheet.cell(total_row, column).font = Font(color="FF0000", bold=True)
-    for index, width in enumerate([8, 14, 16, 16, 16, 16, 16, 16, 16, 16], start=1):
+    sheet.row_dimensions[1].height = 32
+    for cell in sheet[1]:
+        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+    for index, width in enumerate([14] * 10, start=1):
         sheet.column_dimensions[get_column_letter(index)].width = width
     sheet.freeze_panes = "A2"
     workbook.save(target)
@@ -1000,7 +1016,7 @@ def export_weekly_statistics_xlsx(result: dict[str, Any], target: str | Path) ->
     workbook = Workbook()
     summary_sheet = workbook.active
     summary_sheet.title = "周报统计"
-    headers = ["序号", "姓名", "本周新增任务数", "本周完成任务数", "本周新增缺陷数", "本周已修复缺陷数", "本周延期缺陷数", "总挂起缺陷数", "本周延期任务数", "总挂起任务数"]
+    headers = ["序号", "姓名", *WEEKLY_STAT_METRICS]
     summary_sheet.append(headers)
     summary_sheet.row_dimensions[1].height = 30
     header_fill = PatternFill("solid", fgColor="2F5597")
@@ -1040,7 +1056,7 @@ def export_weekly_statistics_xlsx(result: dict[str, Any], target: str | Path) ->
     detail_sheet = summary_sheet
     detail_headers = ["问题关键字", "状态", "创建日期", "概要", "经办人", "报告人", "模块", "交付日期", "解决结果", "问题类型", "开发人员", "计划完成日期"]
     detail_row = 1
-    section_titles = [("delayed_defects", "本周延期缺陷数"), ("pending_defects", "总挂起缺陷数"), ("delayed_tasks", "本周延期任务数")]
+    section_titles = [("delayed_defects", "本周延期bug数"), ("pending_defects", "总挂起bug数"), ("delayed_tasks", "本周延期任务数")]
     detail_row = total_row + 2
     for section_key, title in section_titles:
         detail_sheet.merge_cells(start_row=detail_row, start_column=1, end_row=detail_row, end_column=len(detail_headers))

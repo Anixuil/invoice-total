@@ -1,0 +1,147 @@
+.spin-frame {
+  padding: 7px;
+  background: var(--surface);
+  border: 1px solid var(--text);
+  box-shadow: var(--shadow);
+}
+
+.spin-stage {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  max-height: max(410px, 100svh - 335px);
+  background: var(--surface-soft);
+}
+
+.spin-stage:fullscreen {
+  height: 100%;
+  max-height: none;
+}
+
+.holo-theme .page-root .spin-toy,
+.holo-theme .page-root .spin-toy:active:not(:disabled) {
+  position: relative;
+  display: block;
+  overflow: hidden;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  cursor: default;
+  transform: none;
+  touch-action: manipulation;
+  outline-offset: -4px;
+}
+
+.spin-desk {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 32%;
+}
+
+.spin-toy canvas {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+}
+
+.spin-message {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 12px;
+  padding: 20px;
+  text-align: center;
+  background: var(--surface-soft);
+  color: var(--text-soft);
+}
+
+.spin-tools {
+  position: absolute;
+  right: max(16px, env(safe-area-inset-right));
+  bottom: max(16px, env(safe-area-inset-bottom));
+  display: flex;
+  gap: 8px;
+}
+
+.spin-tools button,
+.spin-retry {
+  display: grid;
+  place-items: center;
+  padding: 0 12px;
+  height: 44px;
+  border: 1px solid transparent;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 1px 4px rgb(24 24 22 / 15%);
+  cursor: pointer;
+}
+
+.spin-tools svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.spin-close,
+.spin-stage:fullscreen .spin-open { display: none; }
+.spin-stage:fullscreen .spin-close { display: initial; }
+
+.spin-announcement {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+@media (hover: hover) {
+  .spin-tools button:hover,
+  .spin-retry:hover {
+    color: var(--primary);
+    background: var(--surface-solid);
+  }
+}
+
+@media (max-width: 760px) {
+  .spin-stage {
+    aspect-ratio: 4 / 5;
+    max-height: clamp(300px, 100svh - 310px, 540px);
+  }
+}
+
+@media (min-width: 761px) and (orientation: portrait) {
+  .spin-stage { aspect-ratio: 6 / 5; }
+}
+
+@media (orientation: landscape) and (max-height: 540px) {
+  body[data-page="golden-spin"] .app-navigation { margin-top: 8px; }
+  body.holo-theme[data-page="golden-spin"] .shell { margin-top: 12px; padding-bottom: 12px; }
+  body.holo-theme .page-root[data-page="golden-spin"] .paper-hero {
+    grid-template-columns: 36px auto 1fr;
+    gap: 12px;
+    margin-bottom: 10px;
+    padding-bottom: 10px;
+  }
+  .page-root[data-page="golden-spin"] .paper-hero :is(.album-index, .eyebrow) { display: none; }
+  .page-root[data-page="golden-spin"] .paper-hero .brand-mark { width: 36px; height: 36px; }
+  .page-root[data-page="golden-spin"] .paper-hero .brand-mark svg { width: 24px; height: 24px; }
+  body.holo-theme .page-root[data-page="golden-spin"] .paper-hero h1 { font-size: 22px; }
+  body.holo-theme .page-root[data-page="golden-spin"] .paper-hero .hero-copy {
+    grid-column: 3;
+    margin: 0;
+    font-size: 12px;
+  }
+  .spin-stage { max-height: max(220px, 100svh - 154px); }
+}

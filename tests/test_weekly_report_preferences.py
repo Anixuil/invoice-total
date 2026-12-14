@@ -1,6 +1,41 @@
-from weekly_report_processor import _apply_report_preferences, _canonical_title, _normalize_body_hierarchy, _template_projects
+from docx import Document
 from pptx import Presentation
 from pptx.util import Inches
+
+from weekly_report_processor import (
+    _apply_report_preferences, _canonical_title, _meeting_cell, _normalize_body_hierarchy,
+    _template_projects, _title_score, build_weekly_meeting_document, process_weekly_report,
+)
+
+
+def test_chaos_product_and_bank_project_have_separate_meeting_sections(tmp_path):
+    assert _title_score("南京银行", "混沌测试")[0] == 0
+    source = tmp_path / "混合周报.pptx"
+    presentation = Presentation()
+    for title, progress in [
+        ("南京银行", "支付系统测试准备"),
+        ("混沌测试", "本周混沌测试项目情况：\n暂无。"),
+        ("广西团队", "团队工作安排"),
+    ]:
+        slide = presentation.slides.add_slide(presentation.slide_layouts[6])
+        slide.shapes.add_textbox(0, 0, Inches(8), Inches(1)).text = f"{title}（汇报人：王璐）"
+        slide.shapes.add_textbox(0, Inches(1), Inches(1), Inches(4)).text = "本周进度"
+        slide.shapes.add_textbox(Inches(1), Inches(1), Inches(6), Inches(4)).text = progress
+    presentation.save(source)
+    result = process_weekly_report([(source, source.name)], [])
+    target = tmp_path / "周例会.docx"
+    build_weekly_meeting_document(result, target)
+    paragraphs = _meeting_cell(Document(target)).paragraphs
+    headings = [i for i, p in enumerate(paragraphs) if "（汇报人：" in p.text]
+    sections = {}
+    for start, end in zip(headings, headings[1:] + [len(paragraphs)]):
+        title = paragraphs[start].text.split("、", 1)[1].split("（汇报人：")[0]
+        sections[title] = "\n".join(p.text for p in paragraphs[start + 1:end])
+    assert "支付系统测试准备" in sections["南京银行混沌测试"]
+    assert "暂无。" not in sections["南京银行混沌测试"]
+    assert "本周混沌测试项目情况" in sections["混沌测试"]
+    assert "暂无。" in sections["混沌测试"]
+    assert "支付系统测试准备" not in sections["混沌测试"]
 
 
 def project(title, reporter="", source=True):
