@@ -1,3 +1,9 @@
+@font-face {
+  font-family: "Great Vibes";
+  src: url("./golden-spin/great-vibes.woff2") format("woff2");
+  font-display: swap;
+}
+
 .spin-frame {
   padding: 7px;
   background: var(--surface);
@@ -6,7 +12,12 @@
 }
 
 .spin-stage {
+  --festive: 0;
+  --wish: 0;
+  --defocus: 0;
+  container-type: size;
   position: relative;
+  overflow: hidden;
   width: 100%;
   aspect-ratio: 16 / 9;
   max-height: max(410px, 100svh - 335px);
@@ -35,6 +46,22 @@
   outline-offset: -4px;
 }
 
+.spin-backdrop {
+  display: block;
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.spin-backdrop::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  opacity: var(--defocus);
+  backdrop-filter: blur(clamp(6px, 2.2cqh, 17px));
+  background: radial-gradient(ellipse at 50% 60%, #ffdf8c8c, #ffa02829 36%, #280d0326 90%);
+}
+
 .spin-desk {
   display: block;
   width: 100%;
@@ -48,6 +75,64 @@
   top: 50%;
   left: 50%;
   transform: translate(-50%, -50%);
+  filter: blur(clamp(.45px, .115cqh, 1.15px));
+}
+
+.spin-winter,
+.spin-snow {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.spin-winter { opacity: var(--festive); }
+
+.spin-winter img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+  object-position: 50% 12%;
+}
+
+.spin-winter::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgb(23 8 1 / 34%), transparent 24%),
+    radial-gradient(ellipse at 50% 50%, transparent 48%, rgb(46 8 0 / 21%));
+}
+
+.spin-wish {
+  position: absolute;
+  inset: 3cqh 0 auto;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: .35em;
+  color: #fff2cb;
+  font: 400 min(13.4cqh, 13.2cqw)/1.2 "Great Vibes", cursive;
+  text-shadow: 0 2px 5px #4d1d07, 0 0 .18em #ffae3e, 0 0 .6em #ff8f18;
+  white-space: nowrap;
+  user-select: none;
+  pointer-events: none;
+  opacity: var(--wish);
+  transform: translateY(calc((1 - var(--wish)) * .24em)) scale(calc(.78 + .22 * var(--wish)));
+}
+
+.spin-wish::before,
+.spin-wish::after {
+  content: "";
+  width: .34em;
+  height: .45em;
+  background-color: #ffdb8c;
+  clip-path: polygon(50% 0, 61% 38%, 100% 50%, 61% 62%, 50% 100%, 39% 62%, 0 50%, 39% 38%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spin-snow { display: none; }
 }
 
 .spin-message {

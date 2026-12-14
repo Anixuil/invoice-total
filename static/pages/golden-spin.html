@@ -8,18 +8,26 @@
     </div>
     <div>
       <p class="eyebrow">桌面解压玩具</p>
-      <h1>黄金屎坨坨</h1>
+      <h1>时来运转</h1>
     </div>
-    <p class="hero-copy" id="spinHint">点击摆件让它转起来，转动时再点一下可以加速。</p>
+    <p class="hero-copy" id="spinHint">点击摆件，转出圣诞惊喜。再点一下可以加速。</p>
     <div class="album-index" aria-hidden="true"><strong>06</strong><span>DESK / SPIN</span></div>
   </header>
 
   <div class="spin-frame">
     <div class="spin-stage">
-      <button class="spin-toy" type="button" aria-label="旋转黄金屎坨坨" aria-describedby="spinHint" disabled>
-        <img class="spin-desk" alt="" draggable="false">
+      <button class="spin-toy" type="button" aria-label="旋转「时来运转」摆件" aria-describedby="spinHint" disabled>
+        <span class="spin-backdrop">
+          <img class="spin-desk" alt="" draggable="false">
+          <picture class="spin-winter">
+            <source media="(orientation: portrait)" srcset="/static/pages/golden-spin/christmas-mobile.webp">
+            <img alt="" draggable="false" src="/static/pages/golden-spin/christmas.webp">
+          </picture>
+        </span>
         <canvas aria-hidden="true"></canvas>
       </button>
+      <canvas class="spin-snow" aria-hidden="true" hidden></canvas>
+      <div class="spin-wish" aria-hidden="true">Merry Chrismas</div>
       <div class="spin-message" role="status">
         <span>正在准备桌面…</span>
         <button class="spin-retry" type="button" hidden>重试</button>
