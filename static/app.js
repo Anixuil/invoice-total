@@ -49,6 +49,14 @@ function loadConfig() {
       if (!response.ok) throw new Error('无法读取功能配置');
       const config = await response.json();
       document.getElementById('imagePptNavigation').hidden = !config.image_to_ppt_available;
+      document.getElementById('goldenSpinNavigation').hidden = !config.golden_spin_available;
+      // 跨过开放时间仍停留在工作台时，向服务器重新确认，不信任本机时钟。
+      if (config.golden_spin_wait_seconds > 0) {
+        setTimeout(() => {
+          configPromise = null;
+          void loadConfig().catch(() => {});
+        }, Math.min(2147483647, Math.ceil(config.golden_spin_wait_seconds * 1000)));
+      }
       return config;
     }).catch(error => { configPromise = null; throw error; });
   }
@@ -70,6 +78,9 @@ function stylesheet(page) {
 }
 
 async function getInstance(route) {
+  if (route.page === 'golden-spin' && !(await loadConfig()).golden_spin_available) {
+    throw new Error('页面暂未开放');
+  }
   if (route.page === 'image-to-ppt' && !(await loadConfig()).image_to_ppt_available) {
     throw new Error('图片转 PPT 功能未部署');
   }

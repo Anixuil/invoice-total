@@ -25,7 +25,7 @@ import threading
 import time
 import uuid
 import zipfile
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from pathlib import PurePosixPath
 
@@ -117,7 +117,26 @@ REIMBURSEMENT_JOB_ROOT = Path(tempfile.gettempdir()) / "invoice_total_reimbursem
 REIMBURSEMENT_JOBS = {}
 REIMBURSEMENT_JOBS_LOCK = threading.Lock()
 
-app.mount("/static", StaticFiles(directory=STATIC), name="static")
+# 按北京时间一次性开放，不依赖容器的本地时区或系统时区数据库。
+GOLDEN_SPIN_OPENS_AT = datetime(2026, 12, 21, tzinfo=timezone(timedelta(hours=8)))
+
+
+def golden_spin_wait_seconds() -> float:
+    return max(0.0, (GOLDEN_SPIN_OPENS_AT - datetime.now(timezone.utc)).total_seconds())
+
+
+class WorkspaceStaticFiles(StaticFiles):
+    def lookup_path(self, path: str):
+        # 使用 StaticFiles 已规范化的真实路径，同时保护模板、脚本和模型资源。
+        filename, info = super().lookup_path(path)
+        if info is not None and golden_spin_wait_seconds():
+            relative = Path(filename).relative_to(STATIC).as_posix().lower()
+            if relative.startswith(("pages/golden-spin/", "pages/golden-spin.")):
+                raise HTTPException(status_code=404, headers={"Cache-Control": "no-store"})
+        return filename, info
+
+
+app.mount("/static", WorkspaceStaticFiles(directory=STATIC), name="static")
 
 
 def build_page_previews(pdf_path: Path, page_numbers: list[int] | None = None, progress_callback=None):
@@ -176,6 +195,8 @@ async def reimbursement_index():
 
 @app.get("/golden-spin")
 async def golden_spin_index():
+    if golden_spin_wait_seconds():
+        raise HTTPException(status_code=404, headers={"Cache-Control": "no-store"})
     return FileResponse(STATIC / "app.html", headers={"Cache-Control": "no-store"})
 
 
@@ -187,8 +208,12 @@ async def image_to_ppt_index():
 
 
 @app.get("/api/ui-config")
-async def ui_config():
+async def ui_config(response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    wait = golden_spin_wait_seconds()
     return {"image_to_ppt_available": IMAGE_PPT_AVAILABLE,
+            "golden_spin_available": wait == 0,
+            "golden_spin_wait_seconds": wait,
             "jira_creator_available": app.state.jira_creator is not None,
             "jira_creator_message": app.state.jira_creator_error}
 
