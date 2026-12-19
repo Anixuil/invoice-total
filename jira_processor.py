@@ -951,7 +951,6 @@ def export_new_task_statistics_xlsx(result: dict[str, Any], target: str | Path) 
             cell.alignment = Alignment(horizontal="center", vertical="center")
     sheet.column_dimensions["A"].width = 14
     sheet.column_dimensions["B"].width = 22
-    sheet.freeze_panes = "A2"
     workbook.save(target)
     workbook.close()
 
@@ -1006,7 +1005,6 @@ def export_combined_weekly_statistics_xlsx(statistics: dict[str, list[dict[str, 
         cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
     for index, width in enumerate([14] * 10, start=1):
         sheet.column_dimensions[get_column_letter(index)].width = width
-    sheet.freeze_panes = "A2"
     workbook.save(target)
     workbook.close()
 
@@ -1047,7 +1045,6 @@ def export_weekly_statistics_xlsx(result: dict[str, Any], target: str | Path) ->
                 summary_sheet.cell(row, column).font = red_font
     for index, width in enumerate([8, 12, 16, 16, 16, 16, 16, 16, 16, 16], start=1):
         summary_sheet.column_dimensions[get_column_letter(index)].width = width
-    summary_sheet.freeze_panes = "A2"
     summary_sheet.sheet_view.showGridLines = True
     summary_sheet.page_setup.orientation = "landscape"
     summary_sheet.page_setup.fitToWidth = 1
@@ -1111,7 +1108,6 @@ def export_weekly_statistics_xlsx(result: dict[str, Any], target: str | Path) ->
     notes_sheet.append(["逾期规则", "交付日期早于报告日期且未完成，视为逾期。"])
     notes_sheet.append(["人员规则", "经办人与开发人员不一致时按经办人基础统计并追加开发人员；开发人员为空按经办人。"])
     for sheet in workbook.worksheets:
-        sheet.freeze_panes = "A2"
         if sheet.title != "周报统计":
             sheet.auto_filter.ref = sheet.dimensions
     workbook.save(target)
@@ -1135,7 +1131,6 @@ def export_jira_xlsx(result: dict[str, Any], target: str | Path) -> None:
             cell.alignment = header_alignment
         for row in rows:
             sheet.append([_excel_safe(value) for value in row])
-        sheet.freeze_panes = "A2"
         sheet.auto_filter.ref = sheet.dimensions
         for column_cells in sheet.columns:
             width = min(max(max(len(str(cell.value or "")) for cell in column_cells) + 2, 10), 42)

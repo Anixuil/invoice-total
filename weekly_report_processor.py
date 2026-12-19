@@ -2250,17 +2250,65 @@ def _trim_body_whitespace(frame, *, normalize_lists: bool = False) -> None:
         frame._txBody.append(OxmlElement("a:p"))
 
 
-def _fit_compact_slide(slide) -> tuple[bool, dict[str, dict[str, Any]]]:
+def _source_body_fits(shape) -> bool:
+    """按源段落的字号、固定或倍数行距估算高度，不改写正文。"""
+    frame = shape.text_frame
+    height = frame.margin_top + frame.margin_bottom
+    for paragraph in frame.paragraphs:
+        default = paragraph.font.size or Pt(12)
+        size = max((run.font.size or default for run in paragraph.runs), default=default).pt
+        spacing = paragraph.line_spacing
+        line_height = spacing if isinstance(spacing, int) else Pt(size * 1.2 * (spacing or 1))
+        lines = _flow_line_ends(
+            {"text": paragraph.text, "xml": paragraph._p,
+             "tab_size": frame._txBody.bodyPr.get("defTabSz", str(Pt(36)))},
+            shape.width, frame.margin_left, frame.margin_right, size,
+        )
+        height += len(lines) * line_height + (paragraph.space_before or 0) + (paragraph.space_after or 0)
+    return height <= shape.height
+
+
+def _fit_source_body(shape) -> bool:
+    """仅在溢出时缩小原框内字号和固定行距，保留各段的相对大小。"""
+    if _source_body_fits(shape):
+        return True
+    sizes = []
+    spacings = []
+    for paragraph in shape.text_frame.paragraphs:
+        default = paragraph.font.size or Pt(12)
+        sizes.append((paragraph.font, default.pt))
+        sizes.extend((run.font, run.font.size.pt) for run in paragraph.runs if run.font.size is not None)
+        if isinstance(paragraph.line_spacing, int):
+            spacings.append((paragraph, paragraph.line_spacing))
+    largest = max(size for _, size in sizes)
+    for candidate in PPT_BODY_FONT_STEPS:
+        if candidate >= largest:
+            continue
+        scale = candidate / largest
+        for font, size in sizes:
+            font.size = Pt(min(size, max(PPT_BODY_FONT_STEPS[-1], size * scale)))
+        for paragraph, spacing in spacings:
+            paragraph.line_spacing = Pt(spacing / Pt(1) * scale)
+        if _source_body_fits(shape):
+            return True
+    return False
+
+
+def _fit_compact_slide(slide, *, preserve_source: bool = False) -> tuple[bool, dict[str, dict[str, Any]]]:
     """Fit each actual output box, keeping the largest readable candidate size."""
     fits = True
     fitted = {}
     for key, parts in _flow_section_shapes(slide).items():
         bodies = list(parts["bodies"])
         label = parts["label"]
+        if preserve_source and _section_is_issue(key) and label is not None and not (
+            _content_after_section_label(label.text, key) or any(_text(body.text) for body in bodies)
+        ):
+            continue
         if not bodies and (label is None or not _content_after_section_label(label.text, key)):
             # A missing/empty inline region still needs a visible "无" box.
             fits = False
-        if label is not None and _is_supplementary_key(key):
+        if not preserve_source and label is not None and _is_supplementary_key(key):
             vertical = label.text_frame._txBody.bodyPr.get("vert", "horz") != "horz" or label.width < Pt(60)
             if vertical and label.height < _flow_label_height(key):
                 fits = False
@@ -2268,6 +2316,13 @@ def _fit_compact_slide(slide) -> tuple[bool, dict[str, dict[str, Any]]]:
             fits = False
             bodies.append(label)
         for shape in bodies:
+            if preserve_source:
+                if _text(shape.text) and str(shape.shape_id) not in fitted:
+                    fits = _fit_source_body(shape) and fits
+                    fitted[str(shape.shape_id)] = {
+                        "source_style": True, "section": key, "text": shape.text, "xml": deepcopy(shape._element),
+                    }
+                continue
             _trim_body_whitespace(shape.text_frame, normalize_lists=key in {"current", "next"})
             if not _text(shape.text) or str(shape.shape_id) in fitted:
                 continue
@@ -2564,8 +2619,9 @@ def _standard_flow_page(sections: dict[str, list[Any]], geometry: dict[str, int]
         shared_width = width - PPT_FLOW_GAP
         right_width = round(shared_width * PPT_ISSUE_WIDTH_FRACTION)
         left_width = shared_width - right_width
-        font_size = PPT_BODY_FONT_STEPS[0]
-        if min(left_width, right_width) - inset >= Pt(24):
+        for font_size in PPT_BODY_FONT_STEPS:
+            if min(left_width, right_width) - inset < Pt(24):
+                break
             current_min = _flow_required_height("current", sections["current"], left_width - inset, font_size)
             next_min = _flow_required_height("next", sections["next"], left_width - inset, font_size)
             issue_min = _flow_required_height("issues", sections["issues"], right_width - inset, font_size)
@@ -3353,9 +3409,7 @@ def _generation_qa(
                     content_ok += 1
                 else:
                     repairs += 1
-                if group.get("preserve_source_title"):
-                    _replace_title(slide, expected_title, expected_reporter, group.get("title_reference"))
-                else:
+                if not group.get("preserve_source_title"):
                     _replace_title(
                         slide,
                         group["project"]["title"],
@@ -3390,9 +3444,12 @@ def _generation_qa(
                         style_matches = shape is not None and _xml_signature(shape._element) == _xml_signature(fitted["xml"])
                         style_ok += int(style_matches)
                         layout_total += 1
-                        format_ok, required = (_text_shape_metrics(shape, fitted["font_size"], fitted["line_height"])
-                                               if shape is not None else (False, None))
-                        fits = shape is not None and format_ok and required is not None and required <= shape.height
+                        if fitted.get("source_style"):
+                            fits = shape is not None and _source_body_fits(shape)
+                        else:
+                            format_ok, required = (_text_shape_metrics(shape, fitted["font_size"], fitted["line_height"])
+                                                   if shape is not None else (False, None))
+                            fits = shape is not None and format_ok and required is not None and required <= shape.height
                         layout_ok += int(fits)
                         if not content_matches or not style_matches or not fits:
                             issues.append({
@@ -3648,10 +3705,9 @@ def _finalize_generated_titles(generated_groups: list[dict[str, Any]]) -> None:
     """Restore reporter styling after QA has copied template text styles."""
     for group in generated_groups:
         if group.get("preserve_source_title"):
-            title, reporter, _ = _slide_title(_flatten_shapes(group["source_slide"].shapes))
-        else:
-            title = group["project"]["title"]
-            reporter = group["project"]["reporter"]
+            continue
+        title = group["project"]["title"]
+        reporter = group["project"]["reporter"]
         for slide in group["slides"]:
             _replace_title(slide, title, reporter, group.get("title_reference"))
 
@@ -3822,6 +3878,9 @@ def _write_project_sections(slide, section_values: dict[str, Any], *, format_bod
             entry["shape"].text = ""
     if format_bodies:
         _format_project_slide_bodies(slide)
+    else:
+        # 源 PPT 的空白问题栏、标签和边框按原稿保留。
+        return
     for section in _supplementary_sections(section_values):
         if not _is_empty_section_content(section["content"]):
             continue
@@ -3985,8 +4044,22 @@ def build_weekly_presentation(
         canvas = _clone_source_slide(presentation, flow_template)
         _expand_template_groups(canvas, sections_only=True)
         sections = _flow_paragraphs(project, source_slides)
+        expected = {key: section["content"] for key, section in _output_sections(project).items()}
         geometry, labels = _prepare_flow_canvas(canvas, presentation)
         pages = _flow_page_plan(sections, geometry)
+        # 用占位内容预留栏目空间，渲染时区分源页留白和明确填写的“无”。
+        if source_slides and expected.get("issues") == "无":
+            issue_parts = [_flow_section_shapes(slide).get("issues") for slide in source_slides]
+            if any(issue_parts) and not any(
+                _content_after_section_label(parts["label"].text, "issues")
+                or any(_text(body.text) for body in parts["bodies"])
+                for parts in issue_parts if parts and parts["label"] is not None
+            ):
+                expected["issues"] = ""
+                for page in pages:
+                    for fragment in page:
+                        if fragment["section"] == "issues":
+                            fragment["paragraphs"] = []
         slides = [canvas] + [_clone_source_slide(presentation, canvas) for _ in pages[1:]]
         references = []
         for slide, fragments in zip(slides, pages):
@@ -4000,7 +4073,7 @@ def build_weekly_presentation(
             "source_slide": canvas, "title_reference": title_reference, "slides": slides,
             "flow_pages": pages, "flow_geometry": geometry, "flow_labels": labels,
             "flow_references": references,
-            "flow_sections": {key: section["content"] for key, section in _output_sections(project).items()},
+            "flow_sections": expected,
         })
 
     for project in result["projects"]:
@@ -4091,10 +4164,8 @@ def build_weekly_presentation(
             source_slides.append(source_slide)
             cloned = _clone_source_slide(presentation, source_slide)
             _expand_template_groups(cloned, sections_only=True)
-            _ensure_section_borders(cloned)
             _write_project_sections(cloned, source, format_bodies=False)
-            _apply_issue_text_color(cloned, source.get("issues", ""))
-            fits, fitted = _fit_compact_slide(cloned)
+            fits, fitted = _fit_compact_slide(cloned, preserve_source=True)
             prepared_groups.append({
                 "project": project,
                 "source": source,
@@ -4111,14 +4182,14 @@ def build_weekly_presentation(
             })
         section_keys = set(_output_sections(project))
         standard_columns = "issues" in section_keys and bool(section_keys & {"current", "next"})
-        if not standard_columns and not needs_section_reflow and all(group["fits"] for group in prepared_groups):
+        if ((not standard_columns or source_slides) and not needs_section_reflow
+                and all(group["fits"] for group in prepared_groups)):
             for group in prepared_groups:
                 place_before_outro(group["source_slide"])
                 generated_groups.append(group)
             continue
 
-        # Reflow issue-bearing projects so source layouts cannot retain an
-        # issue column beside only progress or only plans.
+        # 仅源框无法容纳正文或需要重新分配模板栏目时才重排。
         for group in prepared_groups:
             _remove_slide(presentation, group["source_slide"])
         flow_template = template_slide if template_slide is not None else (
