@@ -854,13 +854,13 @@ def parse_presentation_source(path: str | Path, display_name: str, expected: lis
         project_title = best_project.get("title", "")
         if not identity and (best_mode in {"alias", "similar"} or title_mode == "inferred") and project_title:
             issues.append({"severity": "warning", "code": "title_alias", "label": "标题需确认", "file": display_name, "slide": slide_number, "location": f"对象 {next((e['path'] for e in entries if e['text'] == title), '标题区域')}", "project": project_title, "detail": f"源标题“{title}”按别名或相似规则对应“{project_title}”。", "suggestion": "确认该页确实属于对应项目。"})
-        embedded_packages = _embedded_package_relationships(slide)
-        if embedded_packages:
+        attachment_count = sum(_is_attachment(slide, entry["shape"]._element) for entry in entries)
+        if attachment_count:
             issues.append({
-                "severity": "warning", "code": "embedded_object_dropped", "label": "嵌入对象已忽略",
-                "file": display_name, "slide": slide_number, "location": "嵌入对象", "project": project_title,
-                "detail": f"该页包含 {len(embedded_packages)} 个嵌入式对象（{', '.join(embedded_packages)}），整合时将跳过对象本身。",
-                "suggestion": "如需保留显示效果，请在源 PPT 中将对象转为图片或普通 PPT 内容后重新上传。",
+                "severity": "info", "code": "embedded_object_dropped", "label": "已跳过附件",
+                "file": display_name, "slide": slide_number, "location": "附件", "project": project_title,
+                "detail": f"已跳过本页的 {attachment_count} 个附件，其余内容继续整合。",
+                "suggestion": "如需查看附件，请打开源 PPT。",
             })
         placeholders = [entry for entry in entries if re.search(r"X{2,}|Ｘ{2,}", entry["text"])]
         for entry in placeholders:
@@ -1606,22 +1606,27 @@ def _copy_relationships(source_slide, target_slide, element) -> None:
             node.set(attribute, target_rid)
 
 
-def _embedded_package_relationships(slide, shapes=None) -> list[str]:
-    """返回幻灯片中需要丢弃的嵌入式 package 关系类型。"""
-    package_reltype = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/package"
-    relationship_types = []
-    shape_list = shapes if shapes is not None else slide.shapes
-    for shape in shape_list:
-        for node in shape._element.iter():
-            source_rid = node.attrib.get(qn("r:id"))
-            if not source_rid:
-                continue
-            source_rel = slide.part.rels.get(source_rid)
-            if source_rel is None or source_rel.reltype != package_reltype:
-                continue
-            if source_rel.reltype not in relationship_types:
-                relationship_types.append(source_rel.reltype)
-    return relationship_types
+def _is_attachment(slide, element) -> bool:
+    """按单个非组合形状识别附件，避免重复统计同一对象的预览和备用表示。"""
+    for node in element.iter():
+        if node.tag == qn("p:oleObj"):
+            return True
+        rid = node.get(qn("r:id"))
+        if rid:
+            rel = slide.part.rels.get(rid)
+            if rel is not None and rel.reltype in (RT.OLE_OBJECT, RT.PACKAGE):
+                return True
+    return False
+
+
+def _strip_attachments(slide, element) -> bool:
+    """清理副本中的附件，返回该形状是否还有内容可复制。"""
+    if element.tag != qn("p:grpSp"):
+        return not _is_attachment(slide, element)
+    for child in list(element.iter_shape_elms()):
+        if not _strip_attachments(slide, child):
+            element.remove(child)
+    return next(element.iter_shape_elms(), None) is not None
 
 
 def _matching_layout(presentation: Presentation, source_slide):
@@ -1635,13 +1640,9 @@ def _clone_source_slide(presentation: Presentation, source_slide):
     for shape in list(target_slide.shapes):
         _remove_element(shape._element)
     for shape in source_slide.shapes:
-        if any(
-            reltype == "http://schemas.openxmlformats.org/officeDocument/2006/relationships/package"
-            for reltype in _embedded_package_relationships(source_slide, [shape])
-        ):
-            # python-pptx 无法安全复制 OLE/package 关系；丢弃整个对象，避免留下悬空 r:id。
-            continue
         element = deepcopy(shape._element)
+        if not _strip_attachments(source_slide, element):
+            continue
         _copy_relationships(source_slide, target_slide, element)
         target_slide.shapes._spTree.insert_element_before(element, "p:extLst")
     return target_slide
